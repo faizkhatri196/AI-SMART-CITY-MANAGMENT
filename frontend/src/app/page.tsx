@@ -27,6 +27,7 @@ import {
 import { cacheFacilitiesLocally, getCachedFacilitiesLocally } from "@/lib/offlineQueue";
 import { LocationSelectorBar } from "@/components/LocationSelectorBar";
 import { CityMapLibre, MapPOI } from "@/components/CityMapLibre";
+import { CesiumGlobe3D } from "@/components/CesiumGlobe3D";
 import { StatusBadge } from "@/components/StatusBadge";
 
 const ALL_17_LAYERS = [
@@ -63,6 +64,7 @@ export default function CommandCentrePage() {
   const [showLeftPanel, setShowLeftPanel] = useState(true);
   const [showRightPanel, setShowRightPanel] = useState(true);
   const [mobileSheet, setMobileSheet] = useState<"none" | "layers" | "telemetry">("none");
+  const [engineMode, setEngineMode] = useState<"MAPLIBRE" | "CESIUM">("MAPLIBRE");
 
   const [activeLayers, setActiveLayers] = useState<Record<string, boolean>>({
     SATELLITE: false,
@@ -169,12 +171,32 @@ export default function CommandCentrePage() {
             <LocationSelectorBar compact />
           </div>
           <div className="flex items-center gap-2">
+            <div className="inline-flex rounded-lg bg-slate-900 border border-slate-700 p-0.5 text-[11px]">
+              <button
+                type="button"
+                onClick={() => setEngineMode("MAPLIBRE")}
+                className={`px-2.5 py-1 rounded-md font-medium ${
+                  engineMode === "MAPLIBRE" ? "bg-cyan-500/20 text-cyan-200" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                2D / Vector 3D
+              </button>
+              <button
+                type="button"
+                onClick={() => setEngineMode("CESIUM")}
+                className={`px-2.5 py-1 rounded-md font-medium ${
+                  engineMode === "CESIUM" ? "bg-purple-500/25 text-purple-200" : "text-slate-400 hover:text-white"
+                }`}
+              >
+                Cesium 3D Globe
+              </button>
+            </div>
             <Link
               href="/citizen"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600/90 hover:bg-red-500 text-xs font-semibold text-white"
             >
               <AlertTriangle className="w-3.5 h-3.5" />
-              <span>Emergency SOS</span>
+              <span className="hidden sm:inline">Emergency SOS</span>
             </Link>
             {location.lat !== null && location.lon !== null && (
               <button
@@ -194,42 +216,53 @@ export default function CommandCentrePage() {
 
       {/* Main Dominant Map Viewport with Floating Contextual Panels */}
       <div className="relative flex-1 min-h-0 rounded-xl overflow-hidden">
-        <CityMapLibre
-          lat={location.lat}
-          lon={location.lon}
-          pois={categories}
-          incidents={incidents}
-          earthquakes={quakes?.events || []}
-          roadsGeoJson={roadsGeoJson}
-          routeGeoJson={routeInfo?.geometry || null}
-          activeLayers={activeLayers}
-          initial3D={true}
-          heightClass="h-full w-full"
-        />
+        {engineMode === "CESIUM" ? (
+          <CesiumGlobe3D
+            lat={location.lat}
+            lon={location.lon}
+            pois={categories}
+            incidents={incidents}
+            earthquakes={quakes?.events || []}
+            routeGeoJson={routeInfo?.geometry || null}
+            activeLayers={activeLayers}
+            heightClass="h-full w-full"
+          />
+        ) : (
+          <CityMapLibre
+            lat={location.lat}
+            lon={location.lon}
+            pois={categories}
+            incidents={incidents}
+            earthquakes={quakes?.events || []}
+            roadsGeoJson={roadsGeoJson}
+            routeGeoJson={routeInfo?.geometry || null}
+            activeLayers={activeLayers}
+            initial3D={true}
+            heightClass="h-full w-full"
+          />
+        )}
 
-        {/* Onboarding Overlay when no location is set yet */}
+        {/* Non-blocking Location Onboarding Card (keeps live map/globe visible behind it) */}
         {location.lat === null && (
-          <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4">
-            <div className="max-w-md w-full surface-elevated rounded-2xl p-6 text-center space-y-4 shadow-2xl">
-              <div className="w-12 h-12 rounded-xl bg-cyan-500/15 border border-cyan-500/35 flex items-center justify-center mx-auto">
-                <Crosshair className="w-6 h-6 text-cyan-400" />
+          <div className="absolute top-16 left-1/2 -translate-x-1/2 z-20 w-[92%] max-w-md pointer-events-auto">
+            <div className="surface-elevated rounded-2xl p-4 text-center space-y-2.5 shadow-2xl border border-cyan-500/30">
+              <div className="flex items-center justify-center gap-2">
+                <Crosshair className="w-4 h-4 text-cyan-400" />
+                <h1 className="text-sm font-semibold text-white">Location Intelligence Initialization</h1>
               </div>
-              <div className="space-y-1">
-                <h1 className="text-lg font-semibold text-white">Location Intelligence Initialization</h1>
-                <p className="text-xs text-slate-300 leading-relaxed">
-                  {location.status === "DETECTING"
-                    ? "Requesting your browser GPS coordinates to load local 3D terrain, roads, weather, and emergency facilities..."
-                    : location.errorMessage ||
-                      "Grant browser GPS permission or search for any city in the bar above to load real-time geospatial intelligence."}
-                </p>
-              </div>
+              <p className="text-[11px] text-slate-300 leading-relaxed">
+                {location.status === "DETECTING"
+                  ? "Requesting your browser GPS coordinates to load local 3D terrain, roads, weather, and emergency facilities..."
+                  : location.errorMessage ||
+                    "Grant browser GPS permission or search for any city in the bar above."}
+              </p>
               <button
                 type="button"
                 onClick={() => requestBrowserGPS()}
                 disabled={location.status === "DETECTING"}
-                className="w-full py-2.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs inline-flex items-center justify-center gap-2"
+                className="w-full py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs inline-flex items-center justify-center gap-2"
               >
-                <Crosshair className="w-4 h-4" />
+                <Crosshair className="w-3.5 h-3.5" />
                 <span>{location.status === "DETECTING" ? "Detecting Location..." : "Use My Current GPS Location"}</span>
               </button>
             </div>
@@ -475,7 +508,7 @@ export default function CommandCentrePage() {
         </div>
 
         {/* Mobile / Tablet Floating Drawer Triggers (< 1024px) */}
-        <div className="lg:hidden absolute bottom-3 left-3 z-20 flex items-center gap-2">
+        <div className="lg:hidden absolute bottom-14 left-3 z-20 flex items-center gap-2">
           <button
             type="button"
             onClick={() => setMobileSheet((s) => (s === "layers" ? "none" : "layers"))}

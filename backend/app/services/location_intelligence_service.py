@@ -263,7 +263,7 @@ class LocationIntelligenceService:
         if not norm_cats:
             return {"status": "LIVE", "fetched_at": datetime.now(timezone.utc).isoformat(), "categories": {}}
 
-        cache_key = f"overpass:{lat:.3f}:{lon:.3f}:{radius_m}:{','.join(sorted(norm_cats))}"
+        cache_key = f"overpass_v2:{lat:.3f}:{lon:.3f}:{radius_m}:{','.join(sorted(norm_cats))}"
         cached = await get_cached_provider_data(cache_key, allow_stale=False)
         if cached:
             return {"status": cached["status"], "fetched_at": cached["fetched_at"], "source": "OpenStreetMap Overpass API", "categories": cached["data"]}
@@ -271,7 +271,7 @@ class LocationIntelligenceService:
         clauses = "\n".join(
             CATEGORY_OSM_FILTERS[c].format(r=radius_m, lat=lat, lon=lon) for c in norm_cats
         )
-        overpass_ql = f"[out:json][timeout:12];(\n{clauses}\n);out center tags 80;"
+        overpass_ql = f"[out:json][timeout:14];(\n{clauses}\n);out center tags 300;"
 
         elements: Optional[List[Dict[str, Any]]] = None
         for endpoint in OVERPASS_ENDPOINTS:

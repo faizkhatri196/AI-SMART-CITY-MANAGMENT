@@ -1,4 +1,4 @@
-const CACHE_NAME = "cityverse-shell-v2";
+const CACHE_NAME = "cityverse-shell-v3";
 const SHELL_URLS = ["/", "/citizen", "/map", "/digital-twin", "/manifest.json"];
 
 self.addEventListener("install", (event) => {
@@ -22,7 +22,7 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
 
   const url = new URL(req.url);
-  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/ws/")) {
+  if (url.pathname.startsWith("/api/") || url.pathname.startsWith("/ws/") || url.pathname.startsWith("/_next/")) {
     return;
   }
 
