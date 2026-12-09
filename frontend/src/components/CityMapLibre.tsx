@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Map, Marker, NavigationControl, Popup, ScaleControl } from "maplibre-gl";
-import { Box, Compass, Layers, Maximize2, Minimize2, Satellite } from "lucide-react";
+import { AlertTriangle, Box, Compass, Layers, Maximize2, Minimize2, Satellite } from "lucide-react";
 
 export interface MapPOI {
   id: string;
@@ -50,6 +50,7 @@ interface CityMapLibreProps {
   initial3D?: boolean;
   heightClass?: string;
   onMapClick?: (lat: number, lon: number) => void;
+  onSelectIncident?: (inc: MapIncident) => void;
 }
 
 const CATEGORY_COLORS: Record<string, string> = {
@@ -58,6 +59,7 @@ const CATEGORY_COLORS: Record<string, string> = {
   PHARMACIES: "#10b981",
   POLICE: "#3b82f6",
   FIRE_STATIONS: "#f59e0b",
+  HYDRANTS: "#fb7185",
   SHELTERS: "#8b5cf6",
   EV_CHARGING: "#22d3ee",
   TRANSIT: "#06b6d4",
@@ -92,51 +94,31 @@ function createGeodesicCircle(lon: number, lat: number, radiusKm: number, points
   };
 }
 
+// Reliable, zero-API-key tile style (OpenStreetMap zoom 0-19 + Esri World Imagery zoom 0-18)
 const BASE_RASTER_STYLE: any = {
   version: 8,
   sources: {
-    "esri-dark": {
-      type: "raster",
-      tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"],
-      tileSize: 256,
-      attribution: "Esri, HERE, Garmin, © OpenStreetMap contributors",
-    },
-    "esri-dark-ref": {
-      type: "raster",
-      tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}"],
-      tileSize: 256,
-    },
     "osm-streets": {
       type: "raster",
       tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
       tileSize: 256,
+      maxzoom: 19,
       attribution: "© OpenStreetMap contributors",
     },
     "esri-satellite": {
       type: "raster",
       tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
       tileSize: 256,
+      maxzoom: 18,
       attribution: "Esri World Imagery",
     },
   },
   layers: [
     {
-      id: "carto-dark-layer",
-      type: "raster",
-      source: "esri-dark",
-      layout: { visibility: "visible" },
-    },
-    {
-      id: "esri-dark-ref-layer",
-      type: "raster",
-      source: "esri-dark-ref",
-      layout: { visibility: "visible" },
-    },
-    {
       id: "osm-streets-layer",
       type: "raster",
       source: "osm-streets",
-      layout: { visibility: "none" },
+      layout: { visibility: "visible" },
     },
     {
       id: "esri-satellite-layer",
@@ -156,23 +138,25 @@ export function CityMapLibre({
   roadsGeoJson = null,
   routeGeoJson = null,
   activeLayers = {},
-  initial3D = true,
+  initial3D = false,
   heightClass = "h-[520px]",
   onMapClick,
+  onSelectIncident,
 }: CityMapLibreProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<Map | null>(null);
   const markersRef = useRef<Marker[]>([]);
   const [styleLoaded, setStyleLoaded] = useState(false);
   const [cameraMode, setCameraMode] = useState<"2D" | "3D_CITY" | "3D_STREET">(initial3D ? "3D_CITY" : "2D");
-  const [basemap, setBasemap] = useState<"DARK" | "OSM" | "SATELLITE">(
-    activeLayers.SATELLITE ? "SATELLITE" : "DARK"
+  const [basemap, setBasemap] = useState<"DARK_OSM" | "OSM" | "SATELLITE">(
+    activeLayers.SATELLITE ? "SATELLITE" : "DARK_OSM"
   );
+  const [providerWarning, setProviderWarning] = useState<string | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
     if (typeof activeLayers.SATELLITE === "boolean") {
-      setBasemap((prev) => (activeLayers.SATELLITE ? "SATELLITE" : prev === "SATELLITE" ? "DARK" : prev));
+      setBasemap((prev) => (activeLayers.SATELLITE ? "SATELLITE" : prev === "SATELLITE" ? "DARK_OSM" : prev));
     }
   }, [activeLayers.SATELLITE]);
 
@@ -184,7 +168,7 @@ export function CityMapLibre({
       style: BASE_RASTER_STYLE,
       center: [lon ?? 0, lat ?? 20],
       zoom: lat !== null && lon !== null ? (initial3D ? 14.5 : 13.5) : 2.0,
-      pitch: initial3D ? 50 : 0,
+      pitch: initial3D ? 48 : 0,
       bearing: initial3D ? -12 : 0,
     });
 
@@ -193,6 +177,17 @@ export function CityMapLibre({
 
     map.on("load", () => {
       setStyleLoaded(true);
+      setProviderWarning(null);
+    });
+
+    map.on("error", (e: any) => {
+      const msg = String(e?.error?.message || "");
+      if (msg.includes("esri-satellite")) {
+        setBasemap("OSM");
+        setProviderWarning("Satellite imagery failed; switched to OpenStreetMap fallback.");
+      } else if (msg.includes("tile")) {
+        setProviderWarning("Some map tiles failed to load; check network connectivity.");
+      }
     });
 
     map.on("click", (e) => {
@@ -206,32 +201,35 @@ export function CityMapLibre({
     };
   }, []);
 
-  // Switch Basemap Layer
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !styleLoaded) return;
 
-    map.setLayoutProperty("carto-dark-layer", "visibility", basemap === "DARK" ? "visible" : "none");
-    map.setLayoutProperty("esri-dark-ref-layer", "visibility", basemap === "DARK" ? "visible" : "none");
-    map.setLayoutProperty("osm-streets-layer", "visibility", basemap === "OSM" ? "visible" : "none");
-    map.setLayoutProperty("esri-satellite-layer", "visibility", basemap === "SATELLITE" ? "visible" : "none");
+    const isSat = basemap === "SATELLITE";
+    map.setLayoutProperty("osm-streets-layer", "visibility", isSat ? "none" : "visible");
+    map.setLayoutProperty("esri-satellite-layer", "visibility", isSat ? "visible" : "none");
+
+    // Apply dark-mode raster styling cleanly via canvas filter when DARK_OSM is active
+    const canvas = map.getCanvas();
+    if (canvas) {
+      canvas.style.filter =
+        basemap === "DARK_OSM" ? "invert(92%) hue-rotate(180deg) brightness(95%) contrast(92%)" : "none";
+    }
   }, [basemap, styleLoaded]);
 
-  // Camera FlyTo
   useEffect(() => {
     const map = mapRef.current;
     if (!map || lat === null || lon === null) return;
-    const zoom = cameraMode === "3D_STREET" ? 16.8 : cameraMode === "3D_CITY" ? 14.4 : 13.4;
-    const pitch = cameraMode === "3D_STREET" ? 65 : cameraMode === "3D_CITY" ? 50 : 0;
+    const zoom = cameraMode === "3D_STREET" ? 16.8 : cameraMode === "3D_CITY" ? 14.4 : 13.5;
+    const pitch = cameraMode === "3D_STREET" ? 62 : cameraMode === "3D_CITY" ? 48 : 0;
     map.flyTo({
       center: [lon, lat],
       zoom,
       pitch,
-      duration: 900,
+      duration: 850,
     });
   }, [lat, lon, cameraMode]);
 
-  // Render Markers
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -290,6 +288,7 @@ export function CityMapLibre({
         el.style.backgroundColor = inc.severity === "CRITICAL" ? "#ef4444" : "#f59e0b";
         el.style.border = "2px solid #ffffff";
         el.style.cursor = "pointer";
+        el.addEventListener("click", () => onSelectIncident?.(inc));
 
         const popupHtml = `
           <div style="font-size:12px">
@@ -334,7 +333,6 @@ export function CityMapLibre({
     }
   }, [lat, lon, pois, incidents, earthquakes, activeLayers]);
 
-  // Render Road Network, Incident Zones, and OSRM Route
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !styleLoaded) return;
@@ -347,7 +345,7 @@ export function CityMapLibre({
         id: "cityverse-roads-layer",
         type: "line",
         source: "cityverse-roads-source",
-        paint: { "line-color": "#38bdf8", "line-width": 2, "line-opacity": 0.6 },
+        paint: { "line-color": "#06b6d4", "line-width": 2, "line-opacity": 0.65 },
       });
     }
 
@@ -402,14 +400,13 @@ export function CityMapLibre({
     >
       <div ref={containerRef} className="w-full h-full" />
 
-      {/* Top-Left Basemap & Camera Controls */}
       <div className="absolute top-3 left-3 right-12 z-10 flex flex-wrap items-center gap-1.5 pointer-events-none">
         <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
           <div className="inline-flex rounded-lg bg-slate-900/95 border border-slate-700 p-0.5 text-[11px] shadow-lg">
             <button
               type="button"
-              onClick={() => setBasemap("DARK")}
-              className={`px-2 py-1 rounded ${basemap === "DARK" ? "bg-cyan-600 text-white font-medium" : "text-slate-300"}`}
+              onClick={() => setBasemap("DARK_OSM")}
+              className={`px-2 py-1 rounded ${basemap === "DARK_OSM" ? "bg-cyan-600 text-white font-medium" : "text-slate-300"}`}
             >
               Dark
             </button>
@@ -470,10 +467,19 @@ export function CityMapLibre({
         </div>
       </div>
 
-      {/* Bottom-Right Legend */}
+      {providerWarning && (
+        <div className="absolute top-14 left-3 z-10 bg-amber-950/90 border border-amber-500/40 text-amber-200 text-[11px] px-2.5 py-1 rounded-lg flex items-center gap-1.5">
+          <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+          <span>{providerWarning}</span>
+        </div>
+      )}
+
       <div className="hidden sm:flex absolute bottom-3 right-3 z-10 bg-slate-950/90 backdrop-blur-md border border-slate-800 rounded-lg px-2.5 py-1.5 text-[10px] text-slate-300 flex-wrap items-center gap-3">
         <span className="text-slate-400">
-          2D/Tilted Map: <strong className="text-cyan-300">{basemap === "SATELLITE" ? "Esri Satellite" : basemap === "OSM" ? "OpenStreetMap" : "CARTO Dark"}</strong>
+          2D Engine:{" "}
+          <strong className="text-cyan-300">
+            {basemap === "SATELLITE" ? "Esri World Imagery" : "OpenStreetMap"}
+          </strong>
         </span>
         <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500" />Hospital</span>
         <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-500" />Police</span>

@@ -31,6 +31,7 @@ CATEGORY_OSM_FILTERS: Dict[str, str] = {
     "PHARMACIES": 'node["amenity"="pharmacy"](around:{r},{lat},{lon});',
     "POLICE": 'node["amenity"="police"](around:{r},{lat},{lon});way["amenity"="police"](around:{r},{lat},{lon});',
     "FIRE_STATIONS": 'node["amenity"="fire_station"](around:{r},{lat},{lon});way["amenity"="fire_station"](around:{r},{lat},{lon});',
+    "HYDRANTS": 'node["emergency"="fire_hydrant"](around:{r},{lat},{lon});',
     "SHELTERS": 'node["amenity"="shelter"](around:{r},{lat},{lon});node["social_facility"="shelter"](around:{r},{lat},{lon});',
     "EV_CHARGING": 'node["amenity"="charging_station"](around:{r},{lat},{lon});',
     "TRANSIT": 'node["railway"="station"](around:{r},{lat},{lon});node["amenity"="bus_station"](around:{r},{lat},{lon});',
@@ -319,6 +320,8 @@ class LocationIntelligenceService:
                 cat_key = "POLICE"
             elif amenity == "fire_station":
                 cat_key = "FIRE_STATIONS"
+            elif tags.get("emergency") == "fire_hydrant":
+                cat_key = "HYDRANTS"
             elif amenity == "shelter" or tags.get("social_facility") == "shelter":
                 cat_key = "SHELTERS"
             elif amenity == "charging_station":

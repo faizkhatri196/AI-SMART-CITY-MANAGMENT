@@ -17,28 +17,26 @@ from app.db.database import get_db
 from app.db.models import AuditLog, User, UserSession
 
 ROLES = (
-    "SUPER_ADMIN",
-    "CITY_ADMIN",
-    "EMERGENCY_OPERATOR",
-    "DEPARTMENT_MANAGER",
-    "POLICE_OFFICER",
-    "FIRE_RESPONDER",
-    "MEDICAL_RESPONDER",
     "CITIZEN",
+    "HOSPITAL",
+    "POLICE",
+    "FIRE_DEPARTMENT",
+    "AMBULANCE_EMS",
+    "CITY_OPERATOR",
+    "ADMIN",
 )
 
 OPERATOR_ROLES = (
-    "SUPER_ADMIN",
-    "CITY_ADMIN",
-    "EMERGENCY_OPERATOR",
-    "DEPARTMENT_MANAGER",
-    "POLICE_OFFICER",
-    "FIRE_RESPONDER",
-    "MEDICAL_RESPONDER",
+    "HOSPITAL",
+    "POLICE",
+    "FIRE_DEPARTMENT",
+    "AMBULANCE_EMS",
+    "CITY_OPERATOR",
+    "ADMIN",
 )
 
-ADMIN_ROLES = ("SUPER_ADMIN", "CITY_ADMIN")
-DISPATCH_ROLES = ("SUPER_ADMIN", "CITY_ADMIN", "EMERGENCY_OPERATOR", "DEPARTMENT_MANAGER")
+ADMIN_ROLES = ("ADMIN",)
+DISPATCH_ROLES = ("CITY_OPERATOR", "ADMIN", "POLICE", "FIRE_DEPARTMENT", "AMBULANCE_EMS", "HOSPITAL")
 
 bearer_scheme = HTTPBearer(auto_error=False)
 
@@ -187,26 +185,29 @@ def revoke_all_user_sessions(db: Session, user_id: str) -> None:
 
 
 def seed_default_users(db: Session) -> None:
-    if db.execute(select(User).limit(1)).scalar_one_or_none() is not None:
-        return
-
     seed_accounts = [
-        ("admin@cityverse.local", "CityVerse Super Admin", "Admin@CityVerse2026!", "SUPER_ADMIN", "Command HQ"),
-        ("operator@cityverse.local", "Emergency Operations Lead", "Operator@CityVerse2026!", "EMERGENCY_OPERATOR", "Emergency Dispatch"),
-        ("police@cityverse.local", "District Police Officer", "Police@CityVerse2026!", "POLICE_OFFICER", "Police & Security"),
-        ("fire@cityverse.local", "Fire & Rescue Lead", "Fire@CityVerse2026!", "FIRE_RESPONDER", "Fire Department"),
-        ("medical@cityverse.local", "Trauma Medical Responder", "Medical@CityVerse2026!", "MEDICAL_RESPONDER", "Healthcare & Emergency"),
-        ("citizen@cityverse.local", "Verified Citizen Demo", "Citizen@CityVerse2026!", "CITIZEN", "Public"),
+        ("admin@cityverse.local", "CityVerse Administrator", "Admin@CityVerse2026!", "ADMIN", "Command HQ"),
+        ("operator@cityverse.local", "City Operations Lead", "Operator@CityVerse2026!", "CITY_OPERATOR", "City Operations"),
+        ("police@cityverse.local", "District Police Command", "Police@CityVerse2026!", "POLICE", "Police Department"),
+        ("fire@cityverse.local", "Fire & Rescue Command", "Fire@CityVerse2026!", "FIRE_DEPARTMENT", "Fire Department"),
+        ("ems@cityverse.local", "Ambulance & EMS Unit", "Ems@CityVerse2026!", "AMBULANCE_EMS", "Ambulance & EMS"),
+        ("hospital@cityverse.local", "Trauma Hospital Desk", "Hospital@CityVerse2026!", "HOSPITAL", "Hospital Network"),
+        ("citizen@cityverse.local", "Verified Citizen", "Citizen@CityVerse2026!", "CITIZEN", "Public"),
     ]
     for email, name, pw, role, dept in seed_accounts:
-        db.add(
-            User(
-                email=email,
-                full_name=name,
-                password_hash=hash_password(pw),
-                role=role,
-                department=dept,
-                is_active=True,
+        existing = db.execute(select(User).where(User.email == email)).scalar_one_or_none()
+        if existing is None:
+            db.add(
+                User(
+                    email=email,
+                    full_name=name,
+                    password_hash=hash_password(pw),
+                    role=role,
+                    department=dept,
+                    is_active=True,
+                )
             )
-        )
+        elif existing.role != role:
+            existing.role = role
+            existing.department = dept
     db.commit()

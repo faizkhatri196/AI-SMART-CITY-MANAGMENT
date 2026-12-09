@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Compass, Globe2, Maximize2, Minimize2, Satellite } from "lucide-react";
+import { Compass, Flame, Globe2, Maximize2, Minimize2, Satellite } from "lucide-react";
 import type { MapIncident, MapPOI, MapQuake } from "./CityMapLibre";
 
 declare global {
@@ -19,6 +19,12 @@ interface CesiumGlobe3DProps {
   earthquakes?: MapQuake[];
   routeGeoJson?: any;
   activeLayers?: Record<string, boolean>;
+  fireSimulation?: {
+    lat: number;
+    lon: number;
+    label: string;
+    radiusMeters?: number;
+  } | null;
   heightClass?: string;
 }
 
@@ -60,6 +66,7 @@ const CATEGORY_HEX: Record<string, string> = {
   PHARMACIES: "#10b981",
   POLICE: "#3b82f6",
   FIRE_STATIONS: "#f59e0b",
+  HYDRANTS: "#fb7185",
   SHELTERS: "#8b5cf6",
   EV_CHARGING: "#22d3ee",
   TRANSIT: "#06b6d4",
@@ -74,14 +81,16 @@ export function CesiumGlobe3D({
   earthquakes = [],
   routeGeoJson = null,
   activeLayers = {},
+  fireSimulation = null,
   heightClass = "h-full w-full",
 }: CesiumGlobe3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const viewerRef = useRef<any>(null);
+  const firstMountRef = useRef(true);
   const [status, setStatus] = useState<"LOADING" | "READY" | "ERROR">("LOADING");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [basemap, setBasemap] = useState<"SATELLITE" | "OSM">("SATELLITE");
-  const [tierLabel, setTierLabel] = useState("CesiumJS 3D Globe • Esri Satellite");
+  const [tierLabel, setTierLabel] = useState("CesiumJS 3D Globe • Esri World Imagery");
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
@@ -97,12 +106,14 @@ export function CesiumGlobe3D({
           Cesium.Ion.defaultAccessToken = ionToken;
         }
 
-        const esriProvider = await Cesium.ArcGisMapServerImageryProvider.fromUrl(
-          "https://services.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer"
-        );
+        const imageryProvider = new Cesium.UrlTemplateImageryProvider({
+          url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+          maximumLevel: 18,
+          credit: "Esri World Imagery",
+        });
 
         const viewer = new Cesium.Viewer(containerRef.current, {
-          baseLayer: new Cesium.ImageryLayer(esriProvider),
+          baseLayer: new Cesium.ImageryLayer(imageryProvider),
           baseLayerPicker: false,
           geocoder: false,
           homeButton: false,
@@ -113,12 +124,12 @@ export function CesiumGlobe3D({
           fullscreenButton: false,
           infoBox: true,
           selectionIndicator: true,
+          requestRenderMode: false,
         });
 
         viewer.scene.globe.enableLighting = false;
         viewer.scene.backgroundColor = Cesium.Color.fromCssColorString("#080c14");
 
-        // Optional: Cesium World Terrain + OSM Buildings if Ion token is configured
         if (ionToken) {
           try {
             viewer.scene.setTerrain(Cesium.Terrain.fromWorldTerrain());
@@ -126,11 +137,10 @@ export function CesiumGlobe3D({
             viewer.scene.primitives.add(osmBuildings);
             setTierLabel("CesiumJS + World Terrain + OSM 3D Buildings");
           } catch {
-            // fallback to ellipsoid globe
+            // fallback to ellipsoid
           }
         }
 
-        // Optional: Google Photorealistic 3D Tiles if Google Maps API key is configured
         if (googleKey) {
           try {
             Cesium.GoogleMaps.defaultApiKey = googleKey;
@@ -161,8 +171,12 @@ export function CesiumGlobe3D({
     };
   }, []);
 
-  // Switch between Satellite and OSM Street Imagery
+  // Switch basemap only when user toggles it (avoid racing initial imagery on mount)
   useEffect(() => {
+    if (firstMountRef.current) {
+      firstMountRef.current = false;
+      return;
+    }
     const viewer = viewerRef.current;
     const Cesium = window.Cesium;
     if (!viewer || !Cesium || status !== "READY") return;
@@ -172,6 +186,7 @@ export function CesiumGlobe3D({
       viewer.imageryLayers.addImageryProvider(
         new Cesium.UrlTemplateImageryProvider({
           url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
+          maximumLevel: 18,
           credit: "Esri World Imagery",
         })
       );
@@ -184,24 +199,39 @@ export function CesiumGlobe3D({
     }
   }, [basemap, status]);
 
-  // Fly camera to active coordinates (centered on target)
+  // Fly camera to active coordinates (or full 3D Earth globe when no location is selected)
   useEffect(() => {
     const viewer = viewerRef.current;
     const Cesium = window.Cesium;
-    if (!viewer || !Cesium || status !== "READY" || lat === null || lon === null) return;
+    if (!viewer || !Cesium || status !== "READY") return;
+
+    const targetLat = fireSimulation?.lat ?? lat;
+    const targetLon = fireSimulation?.lon ?? lon;
+
+    if (targetLat === null || targetLon === null) {
+      viewer.camera.flyTo({
+        destination: Cesium.Cartesian3.fromDegrees(20, 20, 14_000_000),
+        duration: 1.0,
+      });
+      return;
+    }
 
     viewer.camera.flyTo({
-      destination: Cesium.Cartesian3.fromDegrees(lon, lat, 12000),
+      destination: Cesium.Cartesian3.fromDegrees(
+        targetLon,
+        targetLat,
+        fireSimulation ? 1400 : 4500
+      ),
       orientation: {
         heading: Cesium.Math.toRadians(0),
-        pitch: Cesium.Math.toRadians(-88),
+        pitch: Cesium.Math.toRadians(fireSimulation ? -55 : -82),
         roll: 0,
       },
       duration: 1.2,
     });
-  }, [lat, lon, status]);
+  }, [lat, lon, fireSimulation?.lat, fireSimulation?.lon, status]);
 
-  // Sync entities: Active Location, POIs, Incidents, Earthquakes, OSRM Route
+  // Render entities + animated 3D Fire & Smoke Plume
   useEffect(() => {
     const viewer = viewerRef.current;
     const Cesium = window.Cesium;
@@ -258,12 +288,61 @@ export function CesiumGlobe3D({
           ellipse: {
             semiMinorAxis: radiusMeters,
             semiMajorAxis: radiusMeters,
-            material: Cesium.Color.RED.withAlpha(0.2),
+            material: Cesium.Color.RED.withAlpha(0.22),
             outline: true,
             outlineColor: Cesium.Color.RED,
           },
         });
       });
+    }
+
+    // 3D Fire & Animated Smoke Plume Simulation
+    let smokeTimer: ReturnType<typeof setInterval> | null = null;
+    if (fireSimulation) {
+      const fLat = fireSimulation.lat;
+      const fLon = fireSimulation.lon;
+      const radiusM = fireSimulation.radiusMeters || 350;
+
+      viewer.entities.add({
+        name: `SIMULATION: ${fireSimulation.label}`,
+        description: "<p><strong>SIMULATION</strong>: Fire &amp; smoke plume perimeter model.</p>",
+        position: Cesium.Cartesian3.fromDegrees(fLon, fLat, 18),
+        ellipsoid: {
+          radii: new Cesium.Cartesian3(24, 24, 36),
+          material: Cesium.Color.ORANGERED.withAlpha(0.9),
+        },
+        ellipse: {
+          semiMinorAxis: radiusM,
+          semiMajorAxis: radiusM,
+          material: Cesium.Color.ORANGE.withAlpha(0.18),
+          outline: true,
+          outlineColor: Cesium.Color.ORANGERED,
+        },
+      });
+
+      const puffs = [0, 1, 2, 3, 4].map((idx) => {
+        let alt = 45 + idx * 40;
+        const ent = viewer.entities.add({
+          position: Cesium.Cartesian3.fromDegrees(fLon + idx * 0.00012, fLat + idx * 0.00008, alt),
+          ellipsoid: {
+            radii: new Cesium.Cartesian3(22 + idx * 8, 22 + idx * 8, 18 + idx * 5),
+            material: Cesium.Color.DARKGRAY.withAlpha(Math.max(0.18, 0.55 - idx * 0.08)),
+          },
+        });
+        return { ent, idx, alt };
+      });
+
+      smokeTimer = setInterval(() => {
+        puffs.forEach((p) => {
+          p.alt += 8;
+          if (p.alt > 260) p.alt = 45;
+          p.ent.position = Cesium.Cartesian3.fromDegrees(
+            fLon + (p.alt / 260) * 0.0004,
+            fLat + (p.alt / 260) * 0.00025,
+            p.alt
+          );
+        });
+      }, 150);
     }
 
     if (activeLayers.EARTHQUAKES !== false) {
@@ -299,14 +378,20 @@ export function CesiumGlobe3D({
         });
       }
     }
-  }, [lat, lon, pois, incidents, earthquakes, routeGeoJson, activeLayers, status]);
+
+    return () => {
+      if (smokeTimer) clearInterval(smokeTimer);
+    };
+  }, [lat, lon, pois, incidents, earthquakes, routeGeoJson, activeLayers, fireSimulation, status]);
 
   const flyPreset = (heightMeters: number, pitchDeg: number) => {
     const viewer = viewerRef.current;
     const Cesium = window.Cesium;
-    if (!viewer || !Cesium || lat === null || lon === null) return;
+    if (!viewer || !Cesium) return;
+    const tLat = fireSimulation?.lat ?? lat ?? 20;
+    const tLon = fireSimulation?.lon ?? lon ?? 20;
     viewer.camera.flyTo({
-      destination: Cesium.Cartesian3.fromDegrees(lon, lat, heightMeters),
+      destination: Cesium.Cartesian3.fromDegrees(tLon, tLat, heightMeters),
       orientation: { heading: 0, pitch: Cesium.Math.toRadians(pitchDeg), roll: 0 },
       duration: 1.0,
     });
@@ -332,13 +417,12 @@ export function CesiumGlobe3D({
         </div>
       )}
 
-      {/* Top-Left Cesium Controls */}
       <div className="absolute top-3 left-3 right-12 z-10 flex flex-wrap items-center gap-1.5 pointer-events-none">
         <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
           <button
             type="button"
             onClick={() => setBasemap((b) => (b === "SATELLITE" ? "OSM" : "SATELLITE"))}
-            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-900/90 border border-slate-700 text-cyan-200 hover:border-cyan-500/50 backdrop-blur-md"
+            className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-900/95 border border-slate-700 text-cyan-200 hover:border-cyan-500/50 backdrop-blur-md"
           >
             <Satellite className="w-3.5 h-3.5" />
             <span>{basemap === "SATELLITE" ? "Esri Satellite" : "OSM Streets"}</span>
@@ -346,26 +430,33 @@ export function CesiumGlobe3D({
 
           <button
             type="button"
-            onClick={() => flyPreset(18000, -85)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-900/90 border border-slate-700 text-slate-200 hover:border-cyan-500/50 backdrop-blur-md"
+            onClick={() => flyPreset(12_000_000, -88)}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-900/95 border border-slate-700 text-slate-200 hover:border-cyan-500/50 backdrop-blur-md"
           >
             <Globe2 className="w-3.5 h-3.5" />
-            <span>Regional</span>
+            <span>Globe</span>
           </button>
 
           <button
             type="button"
-            onClick={() => flyPreset(1200, -35)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-900/90 border border-slate-700 text-slate-200 hover:border-cyan-500/50 backdrop-blur-md"
+            onClick={() => flyPreset(1800, -45)}
+            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-900/95 border border-slate-700 text-slate-200 hover:border-cyan-500/50 backdrop-blur-md"
           >
             <Compass className="w-3.5 h-3.5" />
             <span>City Tilt</span>
           </button>
 
+          {fireSimulation && (
+            <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-orange-600/90 text-white">
+              <Flame className="w-3.5 h-3.5" />
+              SIMULATION: {fireSimulation.label}
+            </span>
+          )}
+
           <button
             type="button"
             onClick={() => setIsFullscreen((v) => !v)}
-            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-900/90 border border-slate-700 text-slate-200 hover:border-cyan-500/50 backdrop-blur-md"
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-900/95 border border-slate-700 text-slate-200 hover:border-cyan-500/50 backdrop-blur-md"
             title={isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
           >
             {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
@@ -373,7 +464,6 @@ export function CesiumGlobe3D({
         </div>
       </div>
 
-      {/* Bottom-Right Engine & Source Badge */}
       <div className="hidden sm:flex absolute bottom-3 right-3 z-10 bg-slate-950/85 backdrop-blur-md border border-slate-800 rounded-lg px-2.5 py-1.5 text-[10px] text-slate-300">
         <strong className="text-purple-300">{tierLabel}</strong>
       </div>

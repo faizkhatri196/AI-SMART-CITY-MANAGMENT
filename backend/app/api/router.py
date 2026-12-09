@@ -252,7 +252,7 @@ async def update_incident_status(
     current_user: User = Depends(require_roles(OPERATOR_ROLES)),
     db: Session = Depends(get_db),
 ):
-    if payload.status in ("VERIFIED", "ASSIGNED") and current_user.role not in DISPATCH_ROLES:
+    if payload.status in ("VERIFIED", "DISPATCHED") and current_user.role not in DISPATCH_ROLES:
         raise HTTPException(status_code=403, detail="Dispatch/verification requires operator or admin role")
 
     try:

@@ -9,33 +9,43 @@ import {
   Bot,
   Box,
   Compass,
+  Flame,
+  Home,
+  Hospital,
   Map,
   Navigation,
   Shield,
+  Siren,
   Users,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 
 export function Sidebar() {
   const pathname = usePathname();
-  const { isOperator, isAdmin } = useAuth();
+  const { user, isOperator, isAdmin } = useAuth();
+  const role = user?.role;
 
   const navItems = [
-    { href: "/", label: "Command Centre", icon: Activity, show: true },
-    { href: "/map", label: "Live GIS Map", icon: Map, show: true },
+    { href: "/", label: "Home", icon: Home, show: true },
+    { href: "/command-center", label: "Command Centre", icon: Activity, show: true },
+    { href: "/map", label: "2D GIS Map", icon: Map, show: true },
     { href: "/digital-twin", label: "3D Digital Twin", icon: Box, show: true },
     { href: "/traffic", label: "Traffic & Routing", icon: Navigation, show: true },
+    { href: "/citizen", label: "Citizen Portal & SOS", icon: Compass, show: true },
+    { href: "/portal/fire", label: "Fire Department", icon: Flame, show: role === "FIRE_DEPARTMENT" || role === "CITY_OPERATOR" || isAdmin },
+    { href: "/portal/police", label: "Police Command", icon: Shield, show: role === "POLICE" || role === "CITY_OPERATOR" || isAdmin },
+    { href: "/portal/hospital", label: "Hospital Desk", icon: Hospital, show: role === "HOSPITAL" || role === "CITY_OPERATOR" || isAdmin },
+    { href: "/portal/ems", label: "Ambulance / EMS", icon: Siren, show: role === "AMBULANCE_EMS" || role === "CITY_OPERATOR" || isAdmin },
     { href: "/emergency", label: "Emergency Ops", icon: AlertTriangle, show: isOperator },
     { href: "/agents", label: "AI Intelligence", icon: Bot, show: isOperator },
-    { href: "/citizen", label: "Citizen Portal & SOS", icon: Compass, show: true },
-    { href: "/admin", label: "Users & Audit", icon: Users, show: isAdmin },
+    { href: "/admin", label: "Admin & Audit", icon: Users, show: isAdmin },
   ];
 
   return (
     <aside className="hidden lg:flex w-60 shrink-0 flex-col border-r border-slate-800/80 bg-[#080c14] p-3 justify-between">
-      <nav className="flex flex-col gap-1">
+      <nav className="flex flex-col gap-1 overflow-y-auto">
         <div className="px-2.5 py-1.5 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
-          Operations
+          CityVerse OS
         </div>
         {navItems
           .filter((i) => i.show)
@@ -59,13 +69,10 @@ export function Sidebar() {
           })}
       </nav>
 
-      <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 text-[11px] text-slate-400 space-y-1.5">
-        <div className="flex items-center gap-1.5 text-slate-200 font-medium">
-          <Shield className="w-3.5 h-3.5 text-emerald-400" />
-          <span>Zero-Fabrication Policy</span>
-        </div>
+      <div className="p-3 rounded-xl bg-slate-900/60 border border-slate-800 text-[11px] text-slate-400 space-y-1">
+        <div className="text-slate-200 font-medium text-[11px]">Verified Data Policy</div>
         <p className="leading-relaxed text-[10px] text-slate-400">
-          All geospatial, weather, air quality, and emergency states display verified source status and freshness timestamps.
+          Real geographic tiles, live telemetry timestamps, and explicit simulation labels.
         </p>
       </div>
     </aside>

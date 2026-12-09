@@ -131,6 +131,7 @@ async def test_sos_lifecycle_and_duplicate_prevention(client: httpx.AsyncClient)
     assert sos1.status_code == 201
     b1 = sos1.json()
     assert b1["status"] == "RECEIVED"
+    assert b1["incident"]["status"] == "REPORTED"
     assert b1["duplicate"] is False
     tracking_id = b1["tracking_id"]
     inc_id = b1["incident"]["id"]
@@ -153,19 +154,19 @@ async def test_sos_lifecycle_and_duplicate_prevention(client: httpx.AsyncClient)
     upd = await client.patch(
         f"/api/v1/incidents/{inc_id}/status",
         json={
-            "status": "ASSIGNED",
+            "status": "DISPATCHED",
             "note": "Verified by operator and dispatched MED-UNIT-01",
             "resource_id": med_unit["id"],
         },
         headers=op_headers,
     )
     assert upd.status_code == 200
-    assert upd.json()["incident"]["status"] == "ASSIGNED"
+    assert upd.json()["incident"]["status"] == "DISPATCHED"
     assert len(upd.json()["incident"]["timeline"]) == 2
 
     trk = await client.get(f"/api/v1/incidents/track/{tracking_id}", headers=c_headers)
     assert trk.status_code == 200
-    assert trk.json()["incident"]["status"] == "ASSIGNED"
+    assert trk.json()["incident"]["status"] == "DISPATCHED"
 
     res_upd = await client.patch(
         f"/api/v1/incidents/{inc_id}/status",

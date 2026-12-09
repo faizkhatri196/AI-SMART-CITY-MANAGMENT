@@ -24,13 +24,16 @@ import { LocationSelectorBar } from "@/components/LocationSelectorBar";
 import { StatusBadge } from "@/components/StatusBadge";
 
 const CATEGORIES = [
-  "Medical",
   "Fire",
   "Road Accident",
+  "Medical",
   "Flood",
   "Earthquake",
-  "Crime",
-  "Infrastructure",
+  "Building Collapse",
+  "Industrial Accident",
+  "Chemical Hazard",
+  "Public Safety",
+  "Natural Disaster",
   "Other",
 ];
 

@@ -244,8 +244,8 @@ def update_user_role(
 ):
     if payload.role not in ROLES:
         raise HTTPException(status_code=400, detail=f"Invalid role. Must be one of: {', '.join(ROLES)}")
-    if payload.role == "SUPER_ADMIN" and current_user.role != "SUPER_ADMIN":
-        raise HTTPException(status_code=403, detail="Only SUPER_ADMIN can assign SUPER_ADMIN role")
+    if payload.role == "ADMIN" and current_user.role != "ADMIN":
+        raise HTTPException(status_code=403, detail="Only ADMIN can assign ADMIN role")
 
     target = db.execute(select(User).where(User.id == user_id)).scalar_one_or_none()
     if not target:

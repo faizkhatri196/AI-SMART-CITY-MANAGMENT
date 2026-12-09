@@ -10,38 +10,43 @@ from app.core.event_bus import event_bus
 from app.db.models import EmergencyResource, Incident, IncidentEvent, User
 
 VALID_CATEGORIES = (
-    "Medical",
     "Fire",
     "Road Accident",
+    "Medical",
     "Flood",
     "Earthquake",
-    "Crime",
-    "Infrastructure",
+    "Building Collapse",
+    "Industrial Accident",
+    "Chemical Hazard",
+    "Public Safety",
+    "Natural Disaster",
     "Other",
 )
 
 VALID_SEVERITIES = ("LOW", "MODERATE", "HIGH", "CRITICAL")
 
 LIFECYCLE_STATUSES = (
-    "RECEIVED",
-    "UNDER_REVIEW",
+    "REPORTED",
     "VERIFIED",
-    "ASSIGNED",
+    "DISPATCHED",
     "RESPONDING",
     "ON_SCENE",
+    "CONTAINED",
     "RESOLVED",
-    "CLOSED",
 )
 
 CATEGORY_DEFAULT_DEPT = {
-    "Medical": "Healthcare & Emergency",
     "Fire": "Fire Department",
-    "Road Accident": "Traffic & Transport",
-    "Flood": "Water & Utilities",
-    "Earthquake": "Emergency & Catastrophe Management",
-    "Crime": "Police & Security",
-    "Infrastructure": "Power & Infrastructure",
-    "Other": "Civic Services",
+    "Road Accident": "Police Department",
+    "Medical": "Ambulance & EMS",
+    "Flood": "City Operations",
+    "Earthquake": "City Operations",
+    "Building Collapse": "Fire Department",
+    "Industrial Accident": "Fire Department",
+    "Chemical Hazard": "Fire Department",
+    "Public Safety": "Police Department",
+    "Natural Disaster": "City Operations",
+    "Other": "City Operations",
 }
 
 
@@ -148,7 +153,7 @@ class EmergencyService:
             title=f"SOS: {norm_cat}" + (f" — {address[:80]}" if address else ""),
             category=norm_cat,
             severity=norm_sev,
-            status="RECEIVED",
+            status="REPORTED",
             description=description.strip(),
             latitude=latitude,
             longitude=longitude,
@@ -172,8 +177,8 @@ class EmergencyService:
             actor_name=reporter.full_name,
             actor_role=reporter.role,
             from_status=None,
-            to_status="RECEIVED",
-            note="SOS report received and queued for operator triage. Dispatch has not occurred yet.",
+            to_status="REPORTED",
+            note="Incident reported and queued for operator verification. Dispatch has not occurred yet.",
         )
         db.add(ev)
         db.commit()

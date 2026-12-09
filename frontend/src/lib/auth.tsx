@@ -50,14 +50,33 @@ interface AuthContextValue {
 const AuthContext = createContext<AuthContextValue | null>(null);
 
 const OPERATOR_ROLES = new Set([
-  "SUPER_ADMIN",
-  "CITY_ADMIN",
-  "EMERGENCY_OPERATOR",
-  "DEPARTMENT_MANAGER",
-  "POLICE_OFFICER",
-  "FIRE_RESPONDER",
-  "MEDICAL_RESPONDER",
+  "ADMIN",
+  "CITY_OPERATOR",
+  "POLICE",
+  "FIRE_DEPARTMENT",
+  "AMBULANCE_EMS",
+  "HOSPITAL",
 ]);
+
+export function getPortalForRole(role?: string): string {
+  switch (role) {
+    case "ADMIN":
+      return "/admin";
+    case "CITY_OPERATOR":
+      return "/command-center";
+    case "FIRE_DEPARTMENT":
+      return "/portal/fire";
+    case "POLICE":
+      return "/portal/police";
+    case "HOSPITAL":
+      return "/portal/hospital";
+    case "AMBULANCE_EMS":
+      return "/portal/ems";
+    case "CITIZEN":
+    default:
+      return "/citizen";
+  }
+}
 
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<AuthUser | null>(null);
@@ -195,7 +214,7 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
   };
 
   const isOperator = Boolean(user && OPERATOR_ROLES.has(user.role));
-  const isAdmin = Boolean(user && (user.role === "SUPER_ADMIN" || user.role === "CITY_ADMIN"));
+  const isAdmin = Boolean(user && user.role === "ADMIN");
 
   return (
     <AuthContext.Provider
