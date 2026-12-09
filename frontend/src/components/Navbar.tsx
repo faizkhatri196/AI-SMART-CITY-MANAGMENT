@@ -38,8 +38,8 @@ export function Navbar() {
 
   return (
     <header className="h-14 border-b border-slate-800/80 bg-[#080c14]/95 backdrop-blur-md px-4 flex items-center justify-between sticky top-0 z-30">
-      <div className="flex items-center gap-3">
-        <Link href="/" className="flex items-center gap-2.5">
+      <div className="flex items-center gap-6">
+        <Link href="/" className="flex items-center gap-2.5 shrink-0">
           <div className="w-8 h-8 rounded-lg bg-cyan-500/15 border border-cyan-500/40 flex items-center justify-center">
             <ShieldCheck className="w-4 h-4 text-cyan-400" />
           </div>
@@ -47,11 +47,20 @@ export function Navbar() {
             <div className="text-sm font-semibold tracking-tight text-white leading-none">
               CityVerse <span className="text-cyan-400">OS</span>
             </div>
-            <div className="text-[10px] text-slate-400 font-mono mt-0.5">
-              SMART CITY &amp; EMERGENCY INTELLIGENCE
+            <div className="text-[10px] text-slate-400 font-mono mt-0.5 hidden sm:block">
+              DIGITAL TWIN &amp; EMERGENCY OS
             </div>
           </div>
         </Link>
+
+        <nav className="hidden xl:flex items-center gap-4 text-xs font-medium text-slate-300">
+          <Link href="/" className="hover:text-cyan-300">Home</Link>
+          <Link href="/explore" className="hover:text-cyan-300">Explore City</Link>
+          <Link href="/digital-twin" className="hover:text-cyan-300">Digital Twin</Link>
+          <Link href="/traffic" className="hover:text-cyan-300">Traffic Intelligence</Link>
+          <Link href="/emergency" className="hover:text-cyan-300">Emergency Response</Link>
+          <Link href="/about" className="hover:text-cyan-300">About</Link>
+        </nav>
       </div>
 
       <div className="flex items-center gap-2.5">
@@ -70,7 +79,7 @@ export function Navbar() {
           }`}
         >
           {online ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-          <span className="hidden sm:inline">{online ? "Online" : "Offline Mode"}</span>
+          <span className="hidden sm:inline">{online ? "Online" : "Offline"}</span>
           {queuedCount > 0 ? <span className="ml-1 px-1.5 rounded bg-amber-500/20 text-[10px]">{queuedCount} queued</span> : null}
         </span>
 

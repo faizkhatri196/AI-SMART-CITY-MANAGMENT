@@ -21,6 +21,7 @@ import { useAuth } from "@/lib/auth";
 import {
   createCityWebSocket,
   fetchActiveIncidents,
+  fetchBuildings,
   fetchPublicAlerts,
   fetchRadiusIntel,
   fetchRoadNetwork,
@@ -55,6 +56,7 @@ export default function CommandCenterPage() {
   const { location, requestBrowserGPS, isOperator } = useAuth();
   const [intel, setIntel] = useState<any>(null);
   const [roadsGeoJson, setRoadsGeoJson] = useState<any>(null);
+  const [buildingsGeoJson, setBuildingsGeoJson] = useState<any>(null);
   const [incidents, setIncidents] = useState<any[]>([]);
   const [gdacsAlerts, setGdacsAlerts] = useState<any>(null);
   const [loading, setLoading] = useState(false);
@@ -98,13 +100,15 @@ export default function CommandCenterPage() {
     setError(null);
     const cacheKey = `radius:${lat.toFixed(2)}:${lon.toFixed(2)}:${r}`;
     try {
-      const [intelData, roadsData, alertsData] = await Promise.all([
+      const [intelData, roadsData, buildingsData, alertsData] = await Promise.all([
         fetchRadiusIntel(lat, lon, r, "ALL"),
         fetchRoadNetwork(lat, lon, Math.min(r, 4)).catch(() => null),
+        fetchBuildings(lat, lon, 380).catch(() => null),
         fetchPublicAlerts(lat, lon).catch(() => null),
       ]);
       setIntel(intelData);
       if (roadsData?.geojson) setRoadsGeoJson(roadsData.geojson);
+      if (buildingsData?.geojson) setBuildingsGeoJson(buildingsData.geojson);
       if (alertsData?.gdacs) setGdacsAlerts(alertsData.gdacs);
       await cacheFacilitiesLocally(cacheKey, intelData);
     } catch (err: any) {
@@ -255,6 +259,7 @@ export default function CommandCenterPage() {
             pois={categories}
             incidents={incidents}
             earthquakes={quakes?.events || []}
+            buildingsGeoJson={buildingsGeoJson}
             routeGeoJson={routeInfo?.geometry || null}
             activeLayers={activeLayers}
             fireSimulation={fireSimulation}

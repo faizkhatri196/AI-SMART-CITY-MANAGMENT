@@ -17,6 +17,7 @@ interface CesiumGlobe3DProps {
   pois?: Record<string, MapPOI[]>;
   incidents?: MapIncident[];
   earthquakes?: MapQuake[];
+  buildingsGeoJson?: any;
   routeGeoJson?: any;
   activeLayers?: Record<string, boolean>;
   fireSimulation?: {
@@ -73,12 +74,20 @@ const CATEGORY_HEX: Record<string, string> = {
   PARKING: "#64748b",
 };
 
+const SPREAD_STEPS = [
+  { label: "T+0m Report", scale: 0.45 },
+  { label: "T+5m", scale: 0.75 },
+  { label: "T+15m", scale: 1.0 },
+  { label: "T+30m", scale: 1.4 },
+];
+
 export function CesiumGlobe3D({
   lat,
   lon,
   pois = {},
   incidents = [],
   earthquakes = [],
+  buildingsGeoJson = null,
   routeGeoJson = null,
   activeLayers = {},
   fireSimulation = null,
@@ -90,7 +99,8 @@ export function CesiumGlobe3D({
   const [status, setStatus] = useState<"LOADING" | "READY" | "ERROR">("LOADING");
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [basemap, setBasemap] = useState<"SATELLITE" | "OSM">("SATELLITE");
-  const [tierLabel, setTierLabel] = useState("CesiumJS 3D Globe • Esri World Imagery");
+  const [tierLabel, setTierLabel] = useState("CesiumJS 3D Globe • OSM Building Footprints (Non-Photorealistic)");
+  const [spreadStepIdx, setSpreadStepIdx] = useState(1);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
   useEffect(() => {
@@ -137,7 +147,7 @@ export function CesiumGlobe3D({
             viewer.scene.primitives.add(osmBuildings);
             setTierLabel("CesiumJS + World Terrain + OSM 3D Buildings");
           } catch {
-            // fallback to ellipsoid
+            // fallback to ellipsoid + local OSM footprints
           }
         }
 
@@ -171,7 +181,6 @@ export function CesiumGlobe3D({
     };
   }, []);
 
-  // Switch basemap only when user toggles it (avoid racing initial imagery on mount)
   useEffect(() => {
     if (firstMountRef.current) {
       firstMountRef.current = false;
@@ -199,7 +208,6 @@ export function CesiumGlobe3D({
     }
   }, [basemap, status]);
 
-  // Fly camera to active coordinates (or full 3D Earth globe when no location is selected)
   useEffect(() => {
     const viewer = viewerRef.current;
     const Cesium = window.Cesium;
@@ -220,24 +228,51 @@ export function CesiumGlobe3D({
       destination: Cesium.Cartesian3.fromDegrees(
         targetLon,
         targetLat,
-        fireSimulation ? 1400 : 4500
+        fireSimulation ? 950 : 3800
       ),
       orientation: {
         heading: Cesium.Math.toRadians(0),
-        pitch: Cesium.Math.toRadians(fireSimulation ? -55 : -82),
+        pitch: Cesium.Math.toRadians(fireSimulation ? -45 : -62),
         roll: 0,
       },
       duration: 1.2,
     });
   }, [lat, lon, fireSimulation?.lat, fireSimulation?.lon, status]);
 
-  // Render entities + animated 3D Fire & Smoke Plume
   useEffect(() => {
     const viewer = viewerRef.current;
     const Cesium = window.Cesium;
     if (!viewer || !Cesium || status !== "READY") return;
 
     viewer.entities.removeAll();
+
+    // Extrude real OSM Building Footprints when available
+    if (buildingsGeoJson && Array.isArray(buildingsGeoJson.features)) {
+      buildingsGeoJson.features.slice(0, 120).forEach((feat: any, idx: number) => {
+        const ring = feat?.geometry?.coordinates?.[0];
+        if (!Array.isArray(ring) || ring.length < 3) return;
+        const flat: number[] = [];
+        ring.forEach(([lo, la]: [number, number]) => flat.push(lo, la));
+        const props = feat.properties || {};
+        const heightM = Number(props.height_m || 10);
+        const isTargetBuilding = Boolean(fireSimulation && idx === 0);
+
+        viewer.entities.add({
+          name: props.name || "Building",
+          description: `<p>Height: ${heightM}m (${props.height_source || "osm"})</p>${props.address ? `<p>${props.address}</p>` : ""}`,
+          polygon: {
+            hierarchy: Cesium.Cartesian3.fromDegreesArray(flat),
+            height: 0,
+            extrudedHeight: heightM,
+            material: isTargetBuilding
+              ? Cesium.Color.ORANGERED.withAlpha(0.75)
+              : Cesium.Color.fromCssColorString("#1e293b").withAlpha(0.82),
+            outline: true,
+            outlineColor: isTargetBuilding ? Cesium.Color.ORANGE : Cesium.Color.fromCssColorString("#38bdf8").withAlpha(0.35),
+          },
+        });
+      });
+    }
 
     if (lat !== null && lon !== null) {
       viewer.entities.add({
@@ -260,9 +295,9 @@ export function CesiumGlobe3D({
         viewer.entities.add({
           name: p.name,
           description: `<p>${cat.replace("_", " ")} • ${p.distance_km ?? ""} km ${p.direction ?? ""}</p>`,
-          position: Cesium.Cartesian3.fromDegrees(p.longitude, p.latitude, 10),
+          position: Cesium.Cartesian3.fromDegrees(p.longitude, p.latitude, 14),
           point: {
-            pixelSize: 8,
+            pixelSize: 9,
             color: Cesium.Color.fromCssColorString(hex),
             outlineColor: Cesium.Color.BLACK,
             outlineWidth: 1,
@@ -274,11 +309,11 @@ export function CesiumGlobe3D({
     if (activeLayers.INCIDENTS !== false) {
       incidents.forEach((inc) => {
         if (inc.latitude === null || inc.longitude === null) return;
-        const radiusMeters = inc.severity === "CRITICAL" ? 800 : 400;
+        const radiusMeters = inc.severity === "CRITICAL" ? 600 : 300;
         viewer.entities.add({
           name: `${inc.tracking_id} — ${inc.title}`,
           description: `<p>Status: ${inc.status} • Severity: ${inc.severity}</p>`,
-          position: Cesium.Cartesian3.fromDegrees(inc.longitude, inc.latitude, 20),
+          position: Cesium.Cartesian3.fromDegrees(inc.longitude, inc.latitude, 22),
           point: {
             pixelSize: 13,
             color: Cesium.Color.RED,
@@ -296,49 +331,49 @@ export function CesiumGlobe3D({
       });
     }
 
-    // 3D Fire & Animated Smoke Plume Simulation
     let smokeTimer: ReturnType<typeof setInterval> | null = null;
     if (fireSimulation) {
       const fLat = fireSimulation.lat;
       const fLon = fireSimulation.lon;
-      const radiusM = fireSimulation.radiusMeters || 350;
+      const spreadScale = SPREAD_STEPS[spreadStepIdx]?.scale || 1.0;
+      const radiusM = (fireSimulation.radiusMeters || 280) * spreadScale;
 
       viewer.entities.add({
         name: `SIMULATION: ${fireSimulation.label}`,
-        description: "<p><strong>SIMULATION</strong>: Fire &amp; smoke plume perimeter model.</p>",
+        description: "<p><strong>SIMULATION — NOT A VERIFIED FIRE-PERIMETER MEASUREMENT.</strong></p>",
         position: Cesium.Cartesian3.fromDegrees(fLon, fLat, 18),
         ellipsoid: {
-          radii: new Cesium.Cartesian3(24, 24, 36),
-          material: Cesium.Color.ORANGERED.withAlpha(0.9),
+          radii: new Cesium.Cartesian3(18 * spreadScale, 18 * spreadScale, 32),
+          material: Cesium.Color.ORANGERED.withAlpha(0.92),
         },
         ellipse: {
           semiMinorAxis: radiusM,
           semiMajorAxis: radiusM,
-          material: Cesium.Color.ORANGE.withAlpha(0.18),
+          material: Cesium.Color.ORANGE.withAlpha(0.22),
           outline: true,
           outlineColor: Cesium.Color.ORANGERED,
         },
       });
 
-      const puffs = [0, 1, 2, 3, 4].map((idx) => {
-        let alt = 45 + idx * 40;
+      const puffs = [0, 1, 2, 3, 4, 5].map((idx) => {
+        const alt = 45 + idx * 38;
         const ent = viewer.entities.add({
-          position: Cesium.Cartesian3.fromDegrees(fLon + idx * 0.00012, fLat + idx * 0.00008, alt),
+          position: Cesium.Cartesian3.fromDegrees(fLon + idx * 0.0001, fLat + idx * 0.00007, alt),
           ellipsoid: {
-            radii: new Cesium.Cartesian3(22 + idx * 8, 22 + idx * 8, 18 + idx * 5),
-            material: Cesium.Color.DARKGRAY.withAlpha(Math.max(0.18, 0.55 - idx * 0.08)),
+            radii: new Cesium.Cartesian3((18 + idx * 7) * spreadScale, (18 + idx * 7) * spreadScale, 16 + idx * 5),
+            material: Cesium.Color.DIMGRAY.withAlpha(Math.max(0.2, 0.62 - idx * 0.07)),
           },
         });
-        return { ent, idx, alt };
+        return { ent, alt };
       });
 
       smokeTimer = setInterval(() => {
         puffs.forEach((p) => {
-          p.alt += 8;
-          if (p.alt > 260) p.alt = 45;
+          p.alt += 7;
+          if (p.alt > 270) p.alt = 45;
           p.ent.position = Cesium.Cartesian3.fromDegrees(
-            fLon + (p.alt / 260) * 0.0004,
-            fLat + (p.alt / 260) * 0.00025,
+            fLon + (p.alt / 270) * 0.00045,
+            fLat + (p.alt / 270) * 0.00028,
             p.alt
           );
         });
@@ -382,7 +417,7 @@ export function CesiumGlobe3D({
     return () => {
       if (smokeTimer) clearInterval(smokeTimer);
     };
-  }, [lat, lon, pois, incidents, earthquakes, routeGeoJson, activeLayers, fireSimulation, status]);
+  }, [lat, lon, pois, incidents, earthquakes, buildingsGeoJson, routeGeoJson, activeLayers, fireSimulation, spreadStepIdx, status]);
 
   const flyPreset = (heightMeters: number, pitchDeg: number) => {
     const viewer = viewerRef.current;
@@ -439,17 +474,17 @@ export function CesiumGlobe3D({
 
           <button
             type="button"
-            onClick={() => flyPreset(1800, -45)}
+            onClick={() => flyPreset(1200, -42)}
             className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-slate-900/95 border border-slate-700 text-slate-200 hover:border-cyan-500/50 backdrop-blur-md"
           >
             <Compass className="w-3.5 h-3.5" />
-            <span>City Tilt</span>
+            <span>Building View</span>
           </button>
 
           {fireSimulation && (
-            <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-orange-600/90 text-white">
+            <span className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold bg-orange-600/95 text-white">
               <Flame className="w-3.5 h-3.5" />
-              SIMULATION: {fireSimulation.label}
+              SIMULATION — NOT A VERIFIED PERIMETER
             </span>
           )}
 
@@ -463,6 +498,24 @@ export function CesiumGlobe3D({
           </button>
         </div>
       </div>
+
+      {fireSimulation && (
+        <div className="absolute bottom-11 left-3 z-10 bg-slate-950/90 backdrop-blur-md border border-orange-500/40 rounded-lg px-2.5 py-1.5 flex items-center gap-2 text-[11px]">
+          <span className="text-orange-300 font-semibold">Spread Sim:</span>
+          {SPREAD_STEPS.map((st, idx) => (
+            <button
+              key={st.label}
+              type="button"
+              onClick={() => setSpreadStepIdx(idx)}
+              className={`px-2 py-0.5 rounded ${
+                spreadStepIdx === idx ? "bg-orange-600 text-white" : "bg-slate-900 text-slate-300"
+              }`}
+            >
+              {st.label}
+            </button>
+          ))}
+        </div>
+      )}
 
       <div className="hidden sm:flex absolute bottom-3 right-3 z-10 bg-slate-950/85 backdrop-blur-md border border-slate-800 rounded-lg px-2.5 py-1.5 text-[10px] text-slate-300">
         <strong className="text-purple-300">{tierLabel}</strong>

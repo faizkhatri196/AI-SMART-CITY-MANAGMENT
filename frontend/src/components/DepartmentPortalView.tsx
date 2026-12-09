@@ -6,6 +6,7 @@ import { Flame, Navigation, ShieldAlert } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import {
   fetchActiveIncidents,
+  fetchBuildings,
   fetchRadiusIntel,
   fetchResources,
   fetchRoute,
@@ -46,6 +47,7 @@ export function DepartmentPortalView({
   const [incidents, setIncidents] = useState<any[]>([]);
   const [resources, setResources] = useState<any[]>([]);
   const [pois, setPois] = useState<Record<string, any[]>>({});
+  const [buildingsGeoJson, setBuildingsGeoJson] = useState<any>(null);
   const [selectedInc, setSelectedInc] = useState<any>(null);
   const [viewEngine, setViewEngine] = useState<"2D" | "3D">(enableFire3D ? "3D" : "2D");
   const [routeGeo, setRouteGeo] = useState<any>(null);
@@ -81,6 +83,9 @@ export function DepartmentPortalView({
     if (lat !== null && lon !== null) {
       fetchRadiusIntel(lat, lon, 5.0, "ALL")
         .then((res) => setPois(res.categories || {}))
+        .catch(() => {});
+      fetchBuildings(lat, lon, 380)
+        .then((res) => setBuildingsGeoJson(res.geojson))
         .catch(() => {});
     }
   }, [selectedInc?.id, location.lat, location.lon]);
@@ -195,6 +200,7 @@ export function DepartmentPortalView({
               lon={mapLon}
               pois={pois}
               incidents={incidents}
+              buildingsGeoJson={buildingsGeoJson}
               routeGeoJson={routeGeo}
               fireSimulation={fireSim}
               heightClass="h-[500px]"

@@ -533,5 +533,101 @@ class LocationIntelligenceService:
             "geojson": fc,
         }
 
+    async def fetch_buildings_geojson(self, lat: float, lon: float, radius_m: int = 400) -> Dict[str, Any]:
+        """Fetch real building footprints and available height/level tags from OpenStreetMap Overpass."""
+        r_m = max(150, min(radius_m, 800))
+        cache_key = f"overpass:buildings:{lat:.4f}:{lon:.4f}:{r_m}"
+        cached = await get_cached_provider_data(cache_key, allow_stale=False)
+        if cached:
+            return {
+                "status": cached["status"],
+                "fetched_at": cached["fetched_at"],
+                "source": "OpenStreetMap Overpass API",
+                "geojson": cached["data"],
+            }
+
+        overpass_ql = (
+            f'[out:json][timeout:14];'
+            f'way["building"](around:{r_m},{lat},{lon});'
+            f'out geom tags 160;'
+        )
+        elements: Optional[List[Dict[str, Any]]] = None
+        for endpoint in OVERPASS_ENDPOINTS:
+            try:
+                async with httpx.AsyncClient(timeout=14.0) as client:
+                    resp = await client.post(endpoint, data={"data": overpass_ql})
+                    if resp.status_code == 200:
+                        elements = resp.json().get("elements", [])
+                        break
+            except Exception as e:
+                logger.warning(f"Overpass buildings {endpoint} error: {e}")
+
+        if elements is None:
+            return {
+                "status": "UNAVAILABLE",
+                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "source": "OpenStreetMap Overpass API",
+                "geojson": {"type": "FeatureCollection", "features": []},
+            }
+
+        features = []
+        for el in elements:
+            geom = el.get("geometry")
+            if not geom or len(geom) < 3:
+                continue
+            coords = [[pt["lon"], pt["lat"]] for pt in geom if "lon" in pt and "lat" in pt]
+            if len(coords) < 3:
+                continue
+            if coords[0] != coords[-1]:
+                coords.append(coords[0])
+
+            tags = el.get("tags", {})
+            raw_height = tags.get("height")
+            height_m = 10.0
+            height_source = "estimated_default"
+            if raw_height:
+                try:
+                    height_m = float(str(raw_height).replace("m", "").strip())
+                    height_source = "osm_height"
+                except ValueError:
+                    pass
+            elif tags.get("building:levels"):
+                try:
+                    height_m = max(3.5, float(tags["building:levels"]) * 3.2)
+                    height_source = "osm_levels"
+                except ValueError:
+                    pass
+
+            avg_lon = sum(c[0] for c in coords[:-1]) / max(1, len(coords) - 1)
+            avg_lat = sum(c[1] for c in coords[:-1]) / max(1, len(coords) - 1)
+            dist_km, _, _ = distance_and_bearing(lat, lon, avg_lat, avg_lon)
+
+            features.append({
+                "type": "Feature",
+                "properties": {
+                    "id": el.get("id"),
+                    "name": tags.get("name") or tags.get("addr:housename") or f"Building #{el.get('id')}",
+                    "building": tags.get("building", "yes"),
+                    "height_m": round(height_m, 1),
+                    "height_source": height_source,
+                    "levels": tags.get("building:levels"),
+                    "distance_m": round(dist_km * 1000, 1),
+                    "address": ", ".join(
+                        p for p in [tags.get("addr:housenumber"), tags.get("addr:street")] if p
+                    ) or None,
+                },
+                "geometry": {"type": "Polygon", "coordinates": [coords]},
+            })
+
+        features.sort(key=lambda f: f["properties"]["distance_m"])
+        fc = {"type": "FeatureCollection", "features": features}
+        await set_cached_provider_data(cache_key, "overpass-buildings", fc, ttl_seconds=1800, status="LIVE")
+        return {
+            "status": "LIVE",
+            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "source": "OpenStreetMap Overpass API",
+            "geojson": fc,
+        }
+
 
 location_intelligence_service = LocationIntelligenceService()
