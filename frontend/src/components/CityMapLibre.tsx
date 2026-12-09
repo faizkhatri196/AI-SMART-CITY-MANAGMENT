@@ -2,7 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { Map, Marker, NavigationControl, Popup, ScaleControl } from "maplibre-gl";
-import { Box, Compass, Layers, Maximize2, Minimize2, Mountain, Satellite } from "lucide-react";
+import { Box, Compass, Layers, Maximize2, Minimize2, Satellite } from "lucide-react";
 
 export interface MapPOI {
   id: string;
@@ -92,6 +92,61 @@ function createGeodesicCircle(lon: number, lat: number, radiusKm: number, points
   };
 }
 
+const BASE_RASTER_STYLE: any = {
+  version: 8,
+  sources: {
+    "esri-dark": {
+      type: "raster",
+      tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}"],
+      tileSize: 256,
+      attribution: "Esri, HERE, Garmin, © OpenStreetMap contributors",
+    },
+    "esri-dark-ref": {
+      type: "raster",
+      tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}"],
+      tileSize: 256,
+    },
+    "osm-streets": {
+      type: "raster",
+      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+      tileSize: 256,
+      attribution: "© OpenStreetMap contributors",
+    },
+    "esri-satellite": {
+      type: "raster",
+      tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
+      tileSize: 256,
+      attribution: "Esri World Imagery",
+    },
+  },
+  layers: [
+    {
+      id: "carto-dark-layer",
+      type: "raster",
+      source: "esri-dark",
+      layout: { visibility: "visible" },
+    },
+    {
+      id: "esri-dark-ref-layer",
+      type: "raster",
+      source: "esri-dark-ref",
+      layout: { visibility: "visible" },
+    },
+    {
+      id: "osm-streets-layer",
+      type: "raster",
+      source: "osm-streets",
+      layout: { visibility: "none" },
+    },
+    {
+      id: "esri-satellite-layer",
+      type: "raster",
+      source: "esri-satellite",
+      layout: { visibility: "none" },
+    },
+  ],
+};
+
 export function CityMapLibre({
   lat,
   lon,
@@ -110,113 +165,33 @@ export function CityMapLibre({
   const markersRef = useRef<Marker[]>([]);
   const [styleLoaded, setStyleLoaded] = useState(false);
   const [cameraMode, setCameraMode] = useState<"2D" | "3D_CITY" | "3D_STREET">(initial3D ? "3D_CITY" : "2D");
-  const [basemap, setBasemap] = useState<"VECTOR" | "SATELLITE">(
-    activeLayers.SATELLITE ? "SATELLITE" : "VECTOR"
+  const [basemap, setBasemap] = useState<"DARK" | "OSM" | "SATELLITE">(
+    activeLayers.SATELLITE ? "SATELLITE" : "DARK"
   );
-  const [terrainEnabled, setTerrainEnabled] = useState(true);
   const [isFullscreen, setIsFullscreen] = useState(false);
 
-  // Sync external SATELLITE / TERRAIN layer toggles if provided
   useEffect(() => {
     if (typeof activeLayers.SATELLITE === "boolean") {
-      setBasemap(activeLayers.SATELLITE ? "SATELLITE" : "VECTOR");
+      setBasemap((prev) => (activeLayers.SATELLITE ? "SATELLITE" : prev === "SATELLITE" ? "DARK" : prev));
     }
-    if (typeof activeLayers.TERRAIN === "boolean") {
-      setTerrainEnabled(activeLayers.TERRAIN);
-    }
-    if (typeof activeLayers.BUILDINGS_3D === "boolean" && !activeLayers.BUILDINGS_3D && cameraMode !== "2D") {
-      setCameraMode("2D");
-    }
-  }, [activeLayers.SATELLITE, activeLayers.TERRAIN, activeLayers.BUILDINGS_3D]);
+  }, [activeLayers.SATELLITE]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
 
     const map = new Map({
       container: containerRef.current,
-      style: "https://tiles.openfreemap.org/styles/liberty",
+      style: BASE_RASTER_STYLE,
       center: [lon ?? 0, lat ?? 20],
-      zoom: lat !== null && lon !== null ? (initial3D ? 15.2 : 13.5) : 1.8,
-      pitch: initial3D ? 58 : 0,
-      bearing: initial3D ? -15 : 0,
+      zoom: lat !== null && lon !== null ? (initial3D ? 14.5 : 13.5) : 2.0,
+      pitch: initial3D ? 50 : 0,
+      bearing: initial3D ? -12 : 0,
     });
 
     map.addControl(new NavigationControl({ visualizePitch: true }), "top-right");
     map.addControl(new ScaleControl({ unit: "metric" }), "bottom-left");
 
     map.on("load", () => {
-      // 1. Add AWS Mapzen Terrarium 3D DEM Terrain source
-      if (!map.getSource("terrarium-dem")) {
-        map.addSource("terrarium-dem", {
-          type: "raster-dem",
-          tiles: ["https://s3.amazonaws.com/elevation-tiles-prod/terrarium/{z}/{x}/{y}.png"],
-          encoding: "terrarium",
-          tileSize: 256,
-          maxzoom: 15,
-        });
-      }
-      try {
-        map.setTerrain({ source: "terrarium-dem", exaggeration: 1.35 });
-      } catch {
-        // ignore if WebGL context does not support terrain
-      }
-
-      // 2. Add Esri World Imagery Satellite source (initially hidden unless SATELLITE active)
-      if (!map.getSource("esri-satellite")) {
-        map.addSource("esri-satellite", {
-          type: "raster",
-          tiles: ["https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}"],
-          tileSize: 256,
-          attribution: "Esri World Imagery",
-        });
-        const style = map.getStyle();
-        const firstSymbol = style?.layers?.find((l) => l.type === "symbol")?.id;
-        map.addLayer(
-          {
-            id: "esri-satellite-layer",
-            type: "raster",
-            source: "esri-satellite",
-            layout: { visibility: "none" },
-            paint: { "raster-opacity": 0.92 },
-          },
-          firstSymbol
-        );
-      }
-
-      // 3. Add 3D extruded OSM buildings layer
-      const style = map.getStyle();
-      const sources = style?.sources || {};
-      const vectorSourceKey = Object.keys(sources).find((k) => sources[k].type === "vector");
-      if (vectorSourceKey && !map.getLayer("cityverse-3d-buildings")) {
-        try {
-          map.addLayer({
-            id: "cityverse-3d-buildings",
-            source: vectorSourceKey,
-            "source-layer": "building",
-            type: "fill-extrusion",
-            minzoom: 13.5,
-            paint: {
-              "fill-extrusion-color": [
-                "interpolate",
-                ["linear"],
-                ["coalesce", ["get", "render_height"], 10],
-                0,
-                "#1e293b",
-                40,
-                "#334155",
-                120,
-                "#475569",
-              ],
-              "fill-extrusion-height": ["coalesce", ["get", "render_height"], 12],
-              "fill-extrusion-base": ["coalesce", ["get", "render_min_height"], 0],
-              "fill-extrusion-opacity": 0.82,
-            },
-          });
-        } catch {
-          // ignore if vector source lacks building layer
-        }
-      }
-
       setStyleLoaded(true);
     });
 
@@ -231,48 +206,32 @@ export function CityMapLibre({
     };
   }, []);
 
-  // Toggle Satellite, Terrain, and 3D Buildings visibility
+  // Switch Basemap Layer
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !styleLoaded) return;
 
-    if (map.getLayer("esri-satellite-layer")) {
-      map.setLayoutProperty(
-        "esri-satellite-layer",
-        "visibility",
-        basemap === "SATELLITE" ? "visible" : "none"
-      );
-    }
-    if (map.getLayer("cityverse-3d-buildings")) {
-      const showBuildings = activeLayers.BUILDINGS_3D !== false && cameraMode !== "2D";
-      map.setLayoutProperty("cityverse-3d-buildings", "visibility", showBuildings ? "visible" : "none");
-    }
-    try {
-      if (terrainEnabled && map.getSource("terrarium-dem")) {
-        map.setTerrain({ source: "terrarium-dem", exaggeration: 1.35 });
-      } else {
-        map.setTerrain(null);
-      }
-    } catch {
-      // ignore
-    }
-  }, [basemap, terrainEnabled, cameraMode, activeLayers.BUILDINGS_3D, styleLoaded]);
+    map.setLayoutProperty("carto-dark-layer", "visibility", basemap === "DARK" ? "visible" : "none");
+    map.setLayoutProperty("esri-dark-ref-layer", "visibility", basemap === "DARK" ? "visible" : "none");
+    map.setLayoutProperty("osm-streets-layer", "visibility", basemap === "OSM" ? "visible" : "none");
+    map.setLayoutProperty("esri-satellite-layer", "visibility", basemap === "SATELLITE" ? "visible" : "none");
+  }, [basemap, styleLoaded]);
 
-  // Camera FlyTo on coordinate or camera preset change
+  // Camera FlyTo
   useEffect(() => {
     const map = mapRef.current;
     if (!map || lat === null || lon === null) return;
-    const zoom = cameraMode === "3D_STREET" ? 17.0 : cameraMode === "3D_CITY" ? 15.0 : 13.6;
-    const pitch = cameraMode === "3D_STREET" ? 68 : cameraMode === "3D_CITY" ? 55 : 0;
+    const zoom = cameraMode === "3D_STREET" ? 16.8 : cameraMode === "3D_CITY" ? 14.4 : 13.4;
+    const pitch = cameraMode === "3D_STREET" ? 65 : cameraMode === "3D_CITY" ? 50 : 0;
     map.flyTo({
       center: [lon, lat],
       zoom,
       pitch,
-      duration: 950,
+      duration: 900,
     });
   }, [lat, lon, cameraMode]);
 
-  // Render markers: User Position, POIs, Incidents, Earthquakes
+  // Render Markers
   useEffect(() => {
     const map = mapRef.current;
     if (!map) return;
@@ -375,12 +334,11 @@ export function CityMapLibre({
     }
   }, [lat, lon, pois, incidents, earthquakes, activeLayers]);
 
-  // Render Road Network GeoJSON, Geodesic Incident Zones, and OSRM Route
+  // Render Road Network, Incident Zones, and OSRM Route
   useEffect(() => {
     const map = mapRef.current;
     if (!map || !styleLoaded) return;
 
-    // Roads Layer
     if (map.getLayer("cityverse-roads-layer")) map.removeLayer("cityverse-roads-layer");
     if (map.getSource("cityverse-roads-source")) map.removeSource("cityverse-roads-source");
     if (roadsGeoJson && activeLayers.ROADS !== false) {
@@ -389,15 +347,10 @@ export function CityMapLibre({
         id: "cityverse-roads-layer",
         type: "line",
         source: "cityverse-roads-source",
-        paint: {
-          "line-color": "#38bdf8",
-          "line-width": 2,
-          "line-opacity": 0.55,
-        },
+        paint: { "line-color": "#38bdf8", "line-width": 2, "line-opacity": 0.6 },
       });
     }
 
-    // Incident Geodesic Zones
     if (map.getLayer("cityverse-inc-zone-fill")) map.removeLayer("cityverse-inc-zone-fill");
     if (map.getLayer("cityverse-inc-zone-line")) map.removeLayer("cityverse-inc-zone-line");
     if (map.getSource("cityverse-inc-zone-source")) map.removeSource("cityverse-inc-zone-source");
@@ -414,18 +367,17 @@ export function CityMapLibre({
           id: "cityverse-inc-zone-fill",
           type: "fill",
           source: "cityverse-inc-zone-source",
-          paint: { "fill-color": "#ef4444", "fill-opacity": 0.14 },
+          paint: { "fill-color": "#ef4444", "fill-opacity": 0.16 },
         });
         map.addLayer({
           id: "cityverse-inc-zone-line",
           type: "line",
           source: "cityverse-inc-zone-source",
-          paint: { "line-color": "#ef4444", "line-width": 1.5, "line-opacity": 0.7 },
+          paint: { "line-color": "#ef4444", "line-width": 1.5, "line-opacity": 0.75 },
         });
       }
     }
 
-    // OSRM Route GeoJSON
     if (map.getLayer("cityverse-route-layer")) map.removeLayer("cityverse-route-layer");
     if (map.getSource("cityverse-route-source")) map.removeSource("cityverse-route-source");
     if (routeGeoJson) {
@@ -444,83 +396,84 @@ export function CityMapLibre({
 
   return (
     <div
-      className={`relative rounded-xl overflow-hidden border border-slate-800 bg-slate-950 ${
+      className={`relative rounded-xl overflow-hidden border border-slate-800 bg-[#080c14] ${
         isFullscreen ? "fixed inset-3 z-50 h-auto" : heightClass
       }`}
     >
       <div ref={containerRef} className="w-full h-full" />
 
-      {/* Top-Left Camera & Basemap Controls (right-12 prevents overlap with MapLibre NavigationControl on 360px mobile) */}
+      {/* Top-Left Basemap & Camera Controls */}
       <div className="absolute top-3 left-3 right-12 z-10 flex flex-wrap items-center gap-1.5 pointer-events-none">
         <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
-        <button
-          type="button"
-          onClick={() => setBasemap((b) => (b === "SATELLITE" ? "VECTOR" : "SATELLITE"))}
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border backdrop-blur-md transition-colors ${
-            basemap === "SATELLITE"
-              ? "bg-cyan-500/25 border-cyan-400/50 text-cyan-200"
-              : "bg-slate-900/85 border-slate-700 text-slate-200 hover:border-cyan-500/50"
-          }`}
-        >
-          <Satellite className="w-3.5 h-3.5" />
-          <span>{basemap === "SATELLITE" ? "Satellite On" : "Satellite"}</span>
-        </button>
+          <div className="inline-flex rounded-lg bg-slate-900/95 border border-slate-700 p-0.5 text-[11px] shadow-lg">
+            <button
+              type="button"
+              onClick={() => setBasemap("DARK")}
+              className={`px-2 py-1 rounded ${basemap === "DARK" ? "bg-cyan-600 text-white font-medium" : "text-slate-300"}`}
+            >
+              Dark
+            </button>
+            <button
+              type="button"
+              onClick={() => setBasemap("OSM")}
+              className={`px-2 py-1 rounded ${basemap === "OSM" ? "bg-cyan-600 text-white font-medium" : "text-slate-300"}`}
+            >
+              Streets
+            </button>
+            <button
+              type="button"
+              onClick={() => setBasemap("SATELLITE")}
+              className={`px-2 py-1 rounded inline-flex items-center gap-1 ${
+                basemap === "SATELLITE" ? "bg-cyan-600 text-white font-medium" : "text-slate-300"
+              }`}
+            >
+              <Satellite className="w-3 h-3" />
+              Satellite
+            </button>
+          </div>
 
-        <button
-          type="button"
-          onClick={() => setTerrainEnabled((t) => !t)}
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium border backdrop-blur-md transition-colors ${
-            terrainEnabled
-              ? "bg-emerald-500/20 border-emerald-400/40 text-emerald-200"
-              : "bg-slate-900/85 border-slate-700 text-slate-300"
-          }`}
-        >
-          <Mountain className="w-3.5 h-3.5" />
-          <span>3D Terrain</span>
-        </button>
+          <div className="inline-flex rounded-lg bg-slate-900/95 border border-slate-700 p-0.5 text-[11px] shadow-lg">
+            <button
+              type="button"
+              onClick={() => setCameraMode("2D")}
+              className={`px-2 py-1 rounded ${cameraMode === "2D" ? "bg-slate-700 text-white" : "text-slate-300"}`}
+            >
+              <Layers className="w-3 h-3 inline mr-1" />
+              2D
+            </button>
+            <button
+              type="button"
+              onClick={() => setCameraMode("3D_CITY")}
+              className={`px-2 py-1 rounded ${cameraMode === "3D_CITY" ? "bg-purple-600 text-white" : "text-slate-300"}`}
+            >
+              <Box className="w-3 h-3 inline mr-1" />
+              Tilt
+            </button>
+            <button
+              type="button"
+              onClick={() => setCameraMode("3D_STREET")}
+              className={`px-2 py-1 rounded ${cameraMode === "3D_STREET" ? "bg-cyan-600 text-white" : "text-slate-300"}`}
+            >
+              <Compass className="w-3 h-3 inline mr-1" />
+              Street
+            </button>
+          </div>
 
-        <div className="inline-flex rounded-lg bg-slate-900/85 border border-slate-700 p-0.5 backdrop-blur-md text-[11px]">
           <button
             type="button"
-            onClick={() => setCameraMode("2D")}
-            className={`px-2 py-1 rounded ${cameraMode === "2D" ? "bg-slate-700 text-white" : "text-slate-400"}`}
+            onClick={() => setIsFullscreen((v) => !v)}
+            className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-900/95 border border-slate-700 text-slate-200 hover:border-cyan-500/50 shadow-lg"
+            title={isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
           >
-            <Layers className="w-3 h-3 inline mr-1" />
-            2D
+            {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
           </button>
-          <button
-            type="button"
-            onClick={() => setCameraMode("3D_CITY")}
-            className={`px-2 py-1 rounded ${cameraMode === "3D_CITY" ? "bg-purple-600/80 text-white" : "text-slate-400"}`}
-          >
-            <Box className="w-3 h-3 inline mr-1" />
-            3D City
-          </button>
-          <button
-            type="button"
-            onClick={() => setCameraMode("3D_STREET")}
-            className={`px-2 py-1 rounded ${cameraMode === "3D_STREET" ? "bg-cyan-600/80 text-white" : "text-slate-400"}`}
-          >
-            <Compass className="w-3 h-3 inline mr-1" />
-            Street
-          </button>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setIsFullscreen((v) => !v)}
-          className="inline-flex items-center gap-1 px-2 py-1.5 rounded-lg text-xs font-medium bg-slate-900/85 border border-slate-700 text-slate-200 hover:border-cyan-500/50 backdrop-blur-md"
-          title={isFullscreen ? "Exit Fullscreen" : "Fullscreen"}
-        >
-          {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
-        </button>
         </div>
       </div>
 
-      {/* Bottom-Right Visualization Source Disclosure */}
-      <div className="hidden sm:flex absolute bottom-3 right-3 z-10 bg-slate-950/85 backdrop-blur-md border border-slate-800 rounded-lg px-2.5 py-1.5 text-[10px] text-slate-300 flex-wrap items-center gap-3">
+      {/* Bottom-Right Legend */}
+      <div className="hidden sm:flex absolute bottom-3 right-3 z-10 bg-slate-950/90 backdrop-blur-md border border-slate-800 rounded-lg px-2.5 py-1.5 text-[10px] text-slate-300 flex-wrap items-center gap-3">
         <span className="text-slate-400">
-          3D Mode: <strong className="text-cyan-300">OSM Vector 3D + Terrarium DEM{basemap === "SATELLITE" ? " + Esri Satellite" : ""}</strong>
+          2D/Tilted Map: <strong className="text-cyan-300">{basemap === "SATELLITE" ? "Esri Satellite" : basemap === "OSM" ? "OpenStreetMap" : "CARTO Dark"}</strong>
         </span>
         <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-red-500" />Hospital</span>
         <span className="inline-flex items-center gap-1"><span className="w-2 h-2 rounded-full bg-blue-500" />Police</span>
