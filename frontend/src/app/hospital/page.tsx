@@ -1,13 +1,5 @@
-import { DepartmentPortalView } from "@/components/DepartmentPortalView";
+import { HospitalPortalView } from "@/components/HospitalPortalView";
 
 export default function HospitalPage() {
-  return (
-    <DepartmentPortalView
-      title="Hospital Emergency & Trauma Portal"
-      subtitle="Authorized emergency patient notifications, nearby trauma centers, and incident coordination"
-      allowedRoles={["HOSPITAL"]}
-      categoryFilter={["Medical", "Road Accident", "Fire", "Chemical Hazard"]}
-      poiFocus={["HOSPITALS", "EMERGENCY"]}
-    />
-  );
+  return <HospitalPortalView />;
 }

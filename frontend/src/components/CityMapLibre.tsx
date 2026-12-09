@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
-import { Map, Marker, NavigationControl, Popup, ScaleControl } from "maplibre-gl";
+import { Map, Marker, NavigationControl, Popup, ScaleControl, setWorkerUrl } from "maplibre-gl";
 import { AlertTriangle, Box, Compass, Layers, Maximize2, Minimize2, Satellite } from "lucide-react";
 
 export interface MapPOI {
@@ -170,6 +170,11 @@ export function CityMapLibre({
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
+    try {
+      setWorkerUrl("/maplibre-gl-worker.js");
+    } catch {
+      // ignore
+    }
 
     const map = new Map({
       container: containerRef.current,
@@ -353,7 +358,23 @@ export function CityMapLibre({
         id: "cityverse-roads-layer",
         type: "line",
         source: "cityverse-roads-source",
-        paint: { "line-color": "#06b6d4", "line-width": 2, "line-opacity": 0.65 },
+        paint: {
+          "line-color": [
+            "match",
+            ["get", "highway"],
+            "motorway",
+            "#ef4444",
+            "trunk",
+            "#f59e0b",
+            "primary",
+            "#22c55e",
+            "secondary",
+            "#06b6d4",
+            "#38bdf8",
+          ],
+          "line-width": ["match", ["get", "highway"], "motorway", 4, "trunk", 3.5, "primary", 3, 2],
+          "line-opacity": 0.78,
+        },
       });
     }
 

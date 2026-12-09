@@ -228,11 +228,11 @@ export function CesiumGlobe3D({
       destination: Cesium.Cartesian3.fromDegrees(
         targetLon,
         targetLat,
-        fireSimulation ? 950 : 3800
+        fireSimulation ? 1250 : 3800
       ),
       orientation: {
-        heading: Cesium.Math.toRadians(0),
-        pitch: Cesium.Math.toRadians(fireSimulation ? -45 : -62),
+        heading: Cesium.Math.toRadians(fireSimulation ? 25 : 0),
+        pitch: Cesium.Math.toRadians(fireSimulation ? -40 : -62),
         roll: 0,
       },
       duration: 1.2,

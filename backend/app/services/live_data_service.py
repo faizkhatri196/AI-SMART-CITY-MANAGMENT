@@ -84,6 +84,39 @@ class LiveDataService:
         except Exception as e:
             logger.warning(f"Open-Meteo Weather failed: {e}")
 
+        if settings.OPENWEATHER_API_KEY:
+            try:
+                ow_url = (
+                    "https://api.openweathermap.org/data/2.5/weather"
+                    f"?lat={lat}&lon={lon}&appid={settings.OPENWEATHER_API_KEY}&units=metric"
+                )
+                async with httpx.AsyncClient(timeout=8.0) as client:
+                    ow_resp = await client.get(ow_url)
+                    if ow_resp.status_code == 200:
+                        ow = ow_resp.json()
+                        main = ow.get("main", {})
+                        wind = ow.get("wind", {})
+                        weather_desc = (ow.get("weather") or [{}])[0].get("description", "Clear").title()
+                        payload = {
+                            "source": "OpenWeatherMap Current Weather API",
+                            "latitude": lat,
+                            "longitude": lon,
+                            "temp_c": main.get("temp"),
+                            "feels_like_c": main.get("feels_like"),
+                            "humidity_pct": main.get("humidity"),
+                            "pressure_hpa": main.get("pressure"),
+                            "wind_speed_kmh": round(float(wind.get("speed", 0)) * 3.6, 1),
+                            "wind_direction_deg": wind.get("deg"),
+                            "precipitation_mm": (ow.get("rain") or {}).get("1h", 0.0),
+                            "visibility_m": ow.get("visibility"),
+                            "weather_condition": weather_desc,
+                            "timezone": "UTC",
+                        }
+                        await set_cached_provider_data(cache_key, "openweathermap", payload, ttl_seconds=600, status="LIVE")
+                        return {**payload, "status": "LIVE", "fetched_at": _now_iso()}
+            except Exception as e:
+                logger.warning(f"OpenWeatherMap fallback failed: {e}")
+
         stale = await get_cached_provider_data(cache_key, allow_stale=True)
         if stale:
             return {**stale["data"], "status": "STALE", "fetched_at": stale["fetched_at"]}
