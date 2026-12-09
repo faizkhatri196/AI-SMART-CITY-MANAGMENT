@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import {
+  createCityWebSocket,
   fetchActiveIncidents,
   fetchPublicAlerts,
   fetchRadiusIntel,
@@ -61,6 +62,7 @@ export default function CommandCentrePage() {
   const [routeInfo, setRouteInfo] = useState<any>(null);
   const [showLeftPanel, setShowLeftPanel] = useState(true);
   const [showRightPanel, setShowRightPanel] = useState(true);
+  const [mobileSheet, setMobileSheet] = useState<"none" | "layers" | "telemetry">("none");
 
   const [activeLayers, setActiveLayers] = useState<Record<string, boolean>>({
     SATELLITE: false,
@@ -122,11 +124,21 @@ export default function CommandCentrePage() {
   }, [location.lat, location.lon, radiusKm]);
 
   useEffect(() => {
-    if (isOperator) {
-      fetchActiveIncidents()
-        .then((res) => setIncidents(res.incidents || []))
-        .catch(() => {});
-    }
+    if (!isOperator) return;
+    fetchActiveIncidents()
+      .then((res) => setIncidents(res.incidents || []))
+      .catch(() => {});
+
+    const ws = createCityWebSocket((evt) => {
+      if (evt?.event_type === "INCIDENT_RECEIVED" || evt?.event_type === "INCIDENT_UPDATED") {
+        fetchActiveIncidents()
+          .then((res) => setIncidents(res.incidents || []))
+          .catch(() => {});
+      }
+    });
+    return () => {
+      ws?.close();
+    };
   }, [isOperator]);
 
   const handleRouteToPOI = async (poi: MapPOI) => {
@@ -149,7 +161,7 @@ export default function CommandCentrePage() {
   const activeList = categories[selectedCat] || [];
 
   return (
-    <div className="relative flex flex-col gap-2.5 h-[calc(100vh-5rem)] min-h-[620px]">
+    <div className="relative flex flex-col gap-2.5 h-[calc(100dvh-8.5rem)] lg:h-[calc(100vh-5rem)] min-h-[460px]">
       {/* Top Geospatial Command Bar */}
       <div className="surface-panel rounded-xl p-2.5 flex flex-col gap-2 z-20">
         <div className="flex flex-wrap items-center justify-between gap-2">
@@ -227,7 +239,7 @@ export default function CommandCentrePage() {
         {/* Left Floating Panel: 17 Layers & Nearby Infrastructure */}
         <div
           className={`hidden md:flex flex-col absolute top-14 left-3 bottom-12 z-10 transition-all duration-200 ${
-            showLeftPanel ? "w-80" : "w-9"
+            showLeftPanel ? "w-72 xl:w-80" : "w-9"
           }`}
         >
           {showLeftPanel ? (
@@ -339,7 +351,7 @@ export default function CommandCentrePage() {
         {/* Right Floating Panel: Live Weather, AQI, Traffic, Seismic, GDACS */}
         <div
           className={`hidden lg:flex flex-col absolute top-14 right-12 bottom-12 z-10 transition-all duration-200 ${
-            showRightPanel ? "w-76 w-[300px]" : "w-9"
+            showRightPanel ? "w-64 xl:w-[300px]" : "w-9"
           }`}
         >
           {showRightPanel ? (
@@ -461,6 +473,120 @@ export default function CommandCentrePage() {
             </button>
           )}
         </div>
+
+        {/* Mobile / Tablet Floating Drawer Triggers (< 1024px) */}
+        <div className="lg:hidden absolute bottom-3 left-3 z-20 flex items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setMobileSheet((s) => (s === "layers" ? "none" : "layers"))}
+            className={`md:hidden inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border backdrop-blur-md shadow-lg ${
+              mobileSheet === "layers"
+                ? "bg-cyan-500/25 border-cyan-400/50 text-cyan-200"
+                : "bg-slate-900/90 border-slate-700 text-slate-200"
+            }`}
+          >
+            <Layers className="w-3.5 h-3.5" />
+            <span>Layers &amp; OSM</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => setMobileSheet((s) => (s === "telemetry" ? "none" : "telemetry"))}
+            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium border backdrop-blur-md shadow-lg ${
+              mobileSheet === "telemetry"
+                ? "bg-purple-500/25 border-purple-400/50 text-purple-200"
+                : "bg-slate-900/90 border-slate-700 text-slate-200"
+            }`}
+          >
+            <CloudSun className="w-3.5 h-3.5" />
+            <span>Live Telemetry</span>
+          </button>
+        </div>
+
+        {/* Mobile / Tablet Slide-Up Sheet */}
+        {mobileSheet !== "none" && (
+          <div className="lg:hidden absolute inset-x-2 bottom-12 z-30 max-h-[65%] surface-elevated rounded-xl p-3.5 overflow-y-auto shadow-2xl space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-800 pb-2">
+              <span className="text-xs font-semibold text-white">
+                {mobileSheet === "layers" ? "17 Map Layers & Nearby Infrastructure" : "Live Environmental & Hazard Feed"}
+              </span>
+              <button
+                type="button"
+                onClick={() => setMobileSheet("none")}
+                className="text-xs text-slate-400 hover:text-white px-2 py-0.5 rounded bg-slate-800"
+              >
+                Close
+              </button>
+            </div>
+
+            {mobileSheet === "layers" ? (
+              <div className="space-y-3">
+                <div className="flex flex-wrap gap-1.5">
+                  {ALL_17_LAYERS.map((l) => (
+                    <button
+                      key={l.key}
+                      type="button"
+                      onClick={() => setActiveLayers((prev) => ({ ...prev, [l.key]: !prev[l.key] }))}
+                      className={`px-2 py-1 rounded text-[11px] font-medium border ${
+                        activeLayers[l.key]
+                          ? "bg-cyan-500/20 border-cyan-500/40 text-cyan-200"
+                          : "bg-slate-900 border-slate-800 text-slate-400"
+                      }`}
+                    >
+                      {l.label}
+                    </button>
+                  ))}
+                </div>
+                <div className="space-y-1.5">
+                  {activeList.slice(0, 8).map((poi) => (
+                    <div key={poi.id} className="p-2 rounded-lg bg-slate-900 border border-slate-800 text-xs flex justify-between items-center gap-2">
+                      <span className="text-white truncate">{poi.name}</span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          handleRouteToPOI(poi);
+                          setMobileSheet("none");
+                        }}
+                        className="text-cyan-400 text-[11px] shrink-0 font-medium"
+                      >
+                        {poi.distance_km}km →
+                      </button>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-2 text-xs">
+                <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between">
+                  <div>
+                    <div className="text-slate-400 text-[11px]">Weather (Open-Meteo)</div>
+                    <div className="text-white font-semibold">
+                      {weather?.temp_c !== undefined ? `${weather.temp_c}°C • ${weather.weather_condition}` : "No data"}
+                    </div>
+                  </div>
+                  <StatusBadge status={weather?.status || "UNAVAILABLE"} />
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between">
+                  <div>
+                    <div className="text-slate-400 text-[11px]">Air Quality</div>
+                    <div className="text-white font-semibold">
+                      {aqi?.aqi !== undefined ? `US AQI ${aqi.aqi} (${aqi.category})` : "No data"}
+                    </div>
+                  </div>
+                  <StatusBadge status={aqi?.status || "UNAVAILABLE"} />
+                </div>
+                <div className="p-2.5 rounded-lg bg-slate-900 border border-slate-800 flex items-center justify-between">
+                  <div>
+                    <div className="text-slate-400 text-[11px]">Traffic Flow</div>
+                    <div className="text-slate-300 text-[11px]">
+                      {traffic?.status === "LIVE" ? `${traffic.current_speed_kmh} km/h` : "Requires TOMTOM_API_KEY"}
+                    </div>
+                  </div>
+                  <StatusBadge status={traffic?.status || "UNAVAILABLE"} />
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </div>
     </div>
   );

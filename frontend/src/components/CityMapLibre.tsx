@@ -450,8 +450,9 @@ export function CityMapLibre({
     >
       <div ref={containerRef} className="w-full h-full" />
 
-      {/* Top-Left Camera & Basemap Controls */}
-      <div className="absolute top-3 left-3 z-10 flex flex-wrap items-center gap-1.5">
+      {/* Top-Left Camera & Basemap Controls (right-12 prevents overlap with MapLibre NavigationControl on 360px mobile) */}
+      <div className="absolute top-3 left-3 right-12 z-10 flex flex-wrap items-center gap-1.5 pointer-events-none">
+        <div className="flex flex-wrap items-center gap-1.5 pointer-events-auto">
         <button
           type="button"
           onClick={() => setBasemap((b) => (b === "SATELLITE" ? "VECTOR" : "SATELLITE"))}
@@ -513,10 +514,11 @@ export function CityMapLibre({
         >
           {isFullscreen ? <Minimize2 className="w-3.5 h-3.5" /> : <Maximize2 className="w-3.5 h-3.5" />}
         </button>
+        </div>
       </div>
 
       {/* Bottom-Right Visualization Source Disclosure */}
-      <div className="absolute bottom-3 right-3 z-10 bg-slate-950/85 backdrop-blur-md border border-slate-800 rounded-lg px-2.5 py-1.5 text-[10px] text-slate-300 flex flex-wrap items-center gap-3">
+      <div className="hidden sm:flex absolute bottom-3 right-3 z-10 bg-slate-950/85 backdrop-blur-md border border-slate-800 rounded-lg px-2.5 py-1.5 text-[10px] text-slate-300 flex-wrap items-center gap-3">
         <span className="text-slate-400">
           3D Mode: <strong className="text-cyan-300">OSM Vector 3D + Terrarium DEM{basemap === "SATELLITE" ? " + Esri Satellite" : ""}</strong>
         </span>

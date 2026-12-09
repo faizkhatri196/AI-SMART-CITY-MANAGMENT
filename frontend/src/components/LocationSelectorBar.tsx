@@ -122,21 +122,21 @@ export function LocationSelectorBar({
             <span>Detect GPS</span>
           </button>
 
-          <form onSubmit={handleSearch} className="flex items-center gap-1">
-            <div className="relative">
+          <form onSubmit={handleSearch} className="flex items-center gap-1 flex-1 sm:flex-initial min-w-[180px]">
+            <div className="relative flex-1 sm:flex-initial">
               <Search className="w-3.5 h-3.5 text-slate-400 absolute left-2.5 top-1/2 -translate-y-1/2" />
               <input
                 type="text"
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder="Search city or address..."
-                className="pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700/80 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 w-44 sm:w-56"
+                className="pl-8 pr-2.5 py-1.5 rounded-lg bg-slate-900/90 border border-slate-700/80 text-xs text-white placeholder-slate-500 focus:outline-none focus:border-cyan-500 w-full sm:w-52"
               />
             </div>
             <button
               type="submit"
               disabled={searching}
-              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 font-medium border border-slate-700"
+              className="px-2.5 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-xs text-slate-200 font-medium border border-slate-700 shrink-0"
             >
               {searching ? "..." : "Find"}
             </button>
