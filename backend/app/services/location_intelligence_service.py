@@ -464,5 +464,71 @@ class LocationIntelligenceService:
             "traffic": traffic,
         }
 
+    async def fetch_road_network_geojson(self, lat: float, lon: float, radius_km: float = 3.0) -> Dict[str, Any]:
+        """Fetch real arterial road network LineStrings from OpenStreetMap Overpass API."""
+        radius_m = int(max(500, min(radius_km, 8.0) * 1000))
+        cache_key = f"overpass:roads:{lat:.3f}:{lon:.3f}:{radius_m}"
+        cached = await get_cached_provider_data(cache_key, allow_stale=False)
+        if cached:
+            return {
+                "status": cached["status"],
+                "fetched_at": cached["fetched_at"],
+                "source": "OpenStreetMap Overpass API",
+                "geojson": cached["data"],
+            }
+
+        overpass_ql = (
+            f'[out:json][timeout:12];'
+            f'way["highway"~"^(motorway|trunk|primary|secondary|tertiary)$"](around:{radius_m},{lat},{lon});'
+            f'out geom tags 100;'
+        )
+        elements: Optional[List[Dict[str, Any]]] = None
+        for endpoint in OVERPASS_ENDPOINTS:
+            try:
+                async with httpx.AsyncClient(timeout=14.0) as client:
+                    resp = await client.post(endpoint, data={"data": overpass_ql})
+                    if resp.status_code == 200:
+                        elements = resp.json().get("elements", [])
+                        break
+            except Exception as e:
+                logger.warning(f"Overpass roads {endpoint} error: {e}")
+
+        if elements is None:
+            return {
+                "status": "UNAVAILABLE",
+                "fetched_at": datetime.now(timezone.utc).isoformat(),
+                "source": "OpenStreetMap Overpass API",
+                "geojson": {"type": "FeatureCollection", "features": []},
+            }
+
+        features = []
+        for el in elements:
+            geom = el.get("geometry")
+            if not geom or len(geom) < 2:
+                continue
+            tags = el.get("tags", {})
+            coords = [[pt["lon"], pt["lat"]] for pt in geom if "lon" in pt and "lat" in pt]
+            if len(coords) < 2:
+                continue
+            features.append({
+                "type": "Feature",
+                "properties": {
+                    "id": el.get("id"),
+                    "name": tags.get("name") or tags.get("ref") or "Unnamed Road",
+                    "highway": tags.get("highway", "road"),
+                    "maxspeed": tags.get("maxspeed"),
+                },
+                "geometry": {"type": "LineString", "coordinates": coords},
+            })
+
+        fc = {"type": "FeatureCollection", "features": features}
+        await set_cached_provider_data(cache_key, "overpass-roads", fc, ttl_seconds=1800, status="LIVE")
+        return {
+            "status": "LIVE",
+            "fetched_at": datetime.now(timezone.utc).isoformat(),
+            "source": "OpenStreetMap Overpass API",
+            "geojson": fc,
+        }
+
 
 location_intelligence_service = LocationIntelligenceService()

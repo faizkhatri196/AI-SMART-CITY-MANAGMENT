@@ -4,59 +4,105 @@ import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import {
   AlertTriangle,
+  ChevronLeft,
+  ChevronRight,
   CloudSun,
   Compass,
+  Crosshair,
+  Layers,
   Navigation,
   RefreshCw,
   ShieldAlert,
   Wind,
 } from "lucide-react";
 import { useAuth } from "@/lib/auth";
-import { fetchRadiusIntel, fetchRoute } from "@/lib/api";
+import {
+  fetchActiveIncidents,
+  fetchPublicAlerts,
+  fetchRadiusIntel,
+  fetchRoadNetwork,
+  fetchRoute,
+} from "@/lib/api";
 import { cacheFacilitiesLocally, getCachedFacilitiesLocally } from "@/lib/offlineQueue";
 import { LocationSelectorBar } from "@/components/LocationSelectorBar";
 import { CityMapLibre, MapPOI } from "@/components/CityMapLibre";
 import { StatusBadge } from "@/components/StatusBadge";
 
-const LAYER_KEYS = [
+const ALL_17_LAYERS = [
+  { key: "SATELLITE", label: "Satellite" },
+  { key: "TERRAIN", label: "3D Terrain" },
+  { key: "BUILDINGS_3D", label: "3D Buildings" },
+  { key: "ROADS", label: "Roads" },
+  { key: "TRAFFIC", label: "Traffic" },
   { key: "HOSPITALS", label: "Hospitals" },
+  { key: "EMERGENCY", label: "Emergency" },
   { key: "POLICE", label: "Police" },
   { key: "FIRE_STATIONS", label: "Fire" },
-  { key: "SHELTERS", label: "Shelters" },
   { key: "PHARMACIES", label: "Pharmacies" },
-  { key: "EV_CHARGING", label: "EV Charging" },
-  { key: "TRANSIT", label: "Transit" },
-  { key: "PARKING", label: "Parking" },
+  { key: "SHELTERS", label: "Shelters" },
+  { key: "EARTHQUAKES", label: "Earthquakes" },
+  { key: "FLOOD_ALERTS", label: "Disaster Alerts" },
+  { key: "WEATHER", label: "Weather" },
+  { key: "AIR_QUALITY", label: "Air Quality" },
+  { key: "INCIDENTS", label: "Incidents" },
+  { key: "TRANSIT", label: "Public Infra" },
 ];
 
 export default function CommandCentrePage() {
-  const { location } = useAuth();
+  const { location, requestBrowserGPS, isOperator } = useAuth();
   const [intel, setIntel] = useState<any>(null);
+  const [roadsGeoJson, setRoadsGeoJson] = useState<any>(null);
+  const [incidents, setIncidents] = useState<any[]>([]);
+  const [gdacsAlerts, setGdacsAlerts] = useState<any>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [radiusKm, setRadiusKm] = useState(5);
   const [selectedCat, setSelectedCat] = useState("HOSPITALS");
+  const [routeInfo, setRouteInfo] = useState<any>(null);
+  const [showLeftPanel, setShowLeftPanel] = useState(true);
+  const [showRightPanel, setShowRightPanel] = useState(true);
+
   const [activeLayers, setActiveLayers] = useState<Record<string, boolean>>({
+    SATELLITE: false,
+    TERRAIN: true,
+    BUILDINGS_3D: true,
+    ROADS: true,
+    TRAFFIC: true,
     HOSPITALS: true,
     EMERGENCY: true,
     POLICE: true,
     FIRE_STATIONS: true,
-    SHELTERS: true,
     PHARMACIES: false,
-    EV_CHARGING: false,
+    SHELTERS: true,
+    EARTHQUAKES: true,
+    FLOOD_ALERTS: true,
+    WEATHER: true,
+    AIR_QUALITY: true,
+    INCIDENTS: true,
     TRANSIT: true,
-    PARKING: false,
   });
-  const [routeInfo, setRouteInfo] = useState<any>(null);
 
-  const loadIntelligence = async (lat: number, lon: number, r: number) => {
+  // Phase 1: Automatically attempt browser GPS detection on homepage mount
+  useEffect(() => {
+    if (location.status === "PERMISSION_REQUIRED" && location.lat === null) {
+      requestBrowserGPS();
+    }
+  }, []);
+
+  const loadGeospatialContext = async (lat: number, lon: number, r: number) => {
     setLoading(true);
     setError(null);
     const cacheKey = `radius:${lat.toFixed(2)}:${lon.toFixed(2)}:${r}`;
     try {
-      const data = await fetchRadiusIntel(lat, lon, r, "ALL");
-      setIntel(data);
-      await cacheFacilitiesLocally(cacheKey, data);
+      const [intelData, roadsData, alertsData] = await Promise.all([
+        fetchRadiusIntel(lat, lon, r, "ALL"),
+        fetchRoadNetwork(lat, lon, Math.min(r, 4)).catch(() => null),
+        fetchPublicAlerts(lat, lon).catch(() => null),
+      ]);
+      setIntel(intelData);
+      if (roadsData?.geojson) setRoadsGeoJson(roadsData.geojson);
+      if (alertsData?.gdacs) setGdacsAlerts(alertsData.gdacs);
+      await cacheFacilitiesLocally(cacheKey, intelData);
     } catch (err: any) {
       const cached = await getCachedFacilitiesLocally(cacheKey);
       if (cached) {
@@ -71,9 +117,17 @@ export default function CommandCentrePage() {
 
   useEffect(() => {
     if (location.lat !== null && location.lon !== null) {
-      loadIntelligence(location.lat, location.lon, radiusKm);
+      loadGeospatialContext(location.lat, location.lon, radiusKm);
     }
   }, [location.lat, location.lon, radiusKm]);
+
+  useEffect(() => {
+    if (isOperator) {
+      fetchActiveIncidents()
+        .then((res) => setIncidents(res.incidents || []))
+        .catch(() => {});
+    }
+  }, [isOperator]);
 
   const handleRouteToPOI = async (poi: MapPOI) => {
     if (location.lat === null || location.lon === null) return;
@@ -95,254 +149,317 @@ export default function CommandCentrePage() {
   const activeList = categories[selectedCat] || [];
 
   return (
-    <div className="space-y-4 max-w-7xl mx-auto">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div>
-          <h1 className="text-xl font-semibold text-white tracking-tight">
-            Smart City Command Centre
-          </h1>
-          <p className="text-xs text-slate-400">
-            Real-time geospatial intelligence, environmental telemetry, and emergency readiness
-          </p>
+    <div className="relative flex flex-col gap-2.5 h-[calc(100vh-5rem)] min-h-[620px]">
+      {/* Top Geospatial Command Bar */}
+      <div className="surface-panel rounded-xl p-2.5 flex flex-col gap-2 z-20">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex-1 min-w-[260px]">
+            <LocationSelectorBar compact />
+          </div>
+          <div className="flex items-center gap-2">
+            <Link
+              href="/citizen"
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600/90 hover:bg-red-500 text-xs font-semibold text-white"
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>Emergency SOS</span>
+            </Link>
+            {location.lat !== null && location.lon !== null && (
+              <button
+                type="button"
+                onClick={() => loadGeospatialContext(location.lat!, location.lon!, radiusKm)}
+                disabled={loading}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
+                <span className="hidden sm:inline">Refresh</span>
+              </button>
+            )}
+          </div>
         </div>
-        <div className="flex items-center gap-2">
-          <Link
-            href="/citizen"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-500/15 hover:bg-red-500/25 border border-red-500/35 text-xs font-medium text-red-300"
-          >
-            <AlertTriangle className="w-3.5 h-3.5" />
-            <span>Submit SOS</span>
-          </Link>
-          {location.lat !== null && location.lon !== null && (
+        {error && <div className="text-xs text-rose-300 bg-rose-500/10 px-2.5 py-1 rounded">{error}</div>}
+      </div>
+
+      {/* Main Dominant Map Viewport with Floating Contextual Panels */}
+      <div className="relative flex-1 min-h-0 rounded-xl overflow-hidden">
+        <CityMapLibre
+          lat={location.lat}
+          lon={location.lon}
+          pois={categories}
+          incidents={incidents}
+          earthquakes={quakes?.events || []}
+          roadsGeoJson={roadsGeoJson}
+          routeGeoJson={routeInfo?.geometry || null}
+          activeLayers={activeLayers}
+          initial3D={true}
+          heightClass="h-full w-full"
+        />
+
+        {/* Onboarding Overlay when no location is set yet */}
+        {location.lat === null && (
+          <div className="absolute inset-0 z-20 flex items-center justify-center bg-slate-950/65 backdrop-blur-sm p-4">
+            <div className="max-w-md w-full surface-elevated rounded-2xl p-6 text-center space-y-4 shadow-2xl">
+              <div className="w-12 h-12 rounded-xl bg-cyan-500/15 border border-cyan-500/35 flex items-center justify-center mx-auto">
+                <Crosshair className="w-6 h-6 text-cyan-400" />
+              </div>
+              <div className="space-y-1">
+                <h1 className="text-lg font-semibold text-white">Location Intelligence Initialization</h1>
+                <p className="text-xs text-slate-300 leading-relaxed">
+                  {location.status === "DETECTING"
+                    ? "Requesting your browser GPS coordinates to load local 3D terrain, roads, weather, and emergency facilities..."
+                    : location.errorMessage ||
+                      "Grant browser GPS permission or search for any city in the bar above to load real-time geospatial intelligence."}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => requestBrowserGPS()}
+                disabled={location.status === "DETECTING"}
+                className="w-full py-2.5 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs inline-flex items-center justify-center gap-2"
+              >
+                <Crosshair className="w-4 h-4" />
+                <span>{location.status === "DETECTING" ? "Detecting Location..." : "Use My Current GPS Location"}</span>
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* Left Floating Panel: 17 Layers & Nearby Infrastructure */}
+        <div
+          className={`hidden md:flex flex-col absolute top-14 left-3 bottom-12 z-10 transition-all duration-200 ${
+            showLeftPanel ? "w-80" : "w-9"
+          }`}
+        >
+          {showLeftPanel ? (
+            <div className="surface-panel rounded-xl p-3 flex flex-col gap-2.5 h-full overflow-hidden shadow-xl">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                  <Layers className="w-3.5 h-3.5 text-cyan-400" />
+                  <span>Map Layers &amp; Facilities</span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setShowLeftPanel(false)}
+                  className="p-1 rounded hover:bg-slate-800 text-slate-400"
+                  title="Collapse Left Panel"
+                >
+                  <ChevronLeft className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-1 max-h-28 overflow-y-auto pr-1">
+                {ALL_17_LAYERS.map((l) => (
+                  <button
+                    key={l.key}
+                    type="button"
+                    onClick={() => setActiveLayers((prev) => ({ ...prev, [l.key]: !prev[l.key] }))}
+                    className={`px-2 py-0.5 rounded text-[10px] font-medium border transition-colors ${
+                      activeLayers[l.key]
+                        ? "bg-cyan-500/20 border-cyan-500/40 text-cyan-200"
+                        : "bg-slate-900/80 border-slate-800 text-slate-400"
+                    }`}
+                  >
+                    {l.label}
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex items-center justify-between pt-1 border-t border-slate-800/80">
+                <span className="text-[11px] font-medium text-slate-300 flex items-center gap-1">
+                  <Compass className="w-3.5 h-3.5 text-cyan-400" /> Nearby OSM
+                </span>
+                <select
+                  value={radiusKm}
+                  onChange={(e) => setRadiusKm(Number(e.target.value))}
+                  className="px-1.5 py-0.5 rounded bg-slate-900 border border-slate-700 text-[11px] text-slate-200"
+                >
+                  <option value={2}>2 km</option>
+                  <option value={5}>5 km</option>
+                  <option value={10}>10 km</option>
+                  <option value={20}>20 km</option>
+                </select>
+              </div>
+
+              <div className="flex flex-wrap gap-1">
+                {["HOSPITALS", "POLICE", "FIRE_STATIONS", "SHELTERS", "PHARMACIES", "TRANSIT"].map((c) => (
+                  <button
+                    key={c}
+                    type="button"
+                    onClick={() => setSelectedCat(c)}
+                    className={`px-1.5 py-0.5 rounded text-[10px] ${
+                      selectedCat === c ? "bg-slate-800 text-cyan-300" : "text-slate-400 hover:text-white"
+                    }`}
+                  >
+                    {c.replace("_", " ")} ({(categories[c] || []).length})
+                  </button>
+                ))}
+              </div>
+
+              <div className="flex-1 overflow-y-auto space-y-1.5 pr-1">
+                {activeList.length === 0 ? (
+                  <div className="text-[11px] text-slate-500 py-4 text-center">
+                    {location.lat === null ? "Waiting for location..." : `No ${selectedCat.toLowerCase()} within ${radiusKm} km.`}
+                  </div>
+                ) : (
+                  activeList.map((poi) => (
+                    <div key={poi.id} className="p-2 rounded-lg bg-slate-900/85 border border-slate-800 text-[11px] space-y-0.5">
+                      <div className="flex justify-between gap-1">
+                        <span className="font-medium text-white truncate">{poi.name}</span>
+                        <span className="font-mono text-cyan-300 shrink-0">
+                          {poi.distance_km}km {poi.direction}
+                        </span>
+                      </div>
+                      <div className="flex justify-between items-center text-[10px] text-slate-400">
+                        <span>{poi.opening_hours || "OpenStreetMap"}</span>
+                        <button
+                          type="button"
+                          onClick={() => handleRouteToPOI(poi)}
+                          className="text-cyan-400 hover:text-cyan-300 font-medium"
+                        >
+                          Route →
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          ) : (
             <button
               type="button"
-              onClick={() => loadIntelligence(location.lat!, location.lon!, radiusKm)}
-              disabled={loading}
-              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-200"
+              onClick={() => setShowLeftPanel(true)}
+              className="surface-panel rounded-lg p-2 text-cyan-300 hover:text-white"
+              title="Expand Layers & Facilities"
             >
-              <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />
-              <span>Refresh</span>
+              <ChevronRight className="w-4 h-4" />
             </button>
           )}
         </div>
-      </div>
 
-      <LocationSelectorBar />
-
-      {error && (
-        <div className="p-3 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-300">
-          {error}
-        </div>
-      )}
-
-      {/* Live Telemetry Summary Grid */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3">
-        <div className="surface-panel rounded-xl p-4 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-slate-400 flex items-center gap-1.5">
-              <CloudSun className="w-4 h-4 text-cyan-400" /> Weather
-            </span>
-            <StatusBadge status={weather?.status || "UNAVAILABLE"} timestamp={weather?.fetched_at} />
-          </div>
-          {weather?.status === "LIVE" || weather?.status === "STALE" ? (
-            <div>
-              <div className="text-2xl font-semibold text-white">{weather.temp_c}°C</div>
-              <div className="text-xs text-slate-300">{weather.weather_condition}</div>
-              <div className="text-[11px] text-slate-400 mt-1">
-                Humidity {weather.humidity_pct}% • Wind {weather.wind_speed_kmh} km/h
-              </div>
-            </div>
-          ) : (
-            <div className="text-xs text-slate-400">Select a location to load Open-Meteo weather.</div>
-          )}
-        </div>
-
-        <div className="surface-panel rounded-xl p-4 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-slate-400 flex items-center gap-1.5">
-              <Wind className="w-4 h-4 text-emerald-400" /> Air Quality
-            </span>
-            <StatusBadge status={aqi?.status || "UNAVAILABLE"} timestamp={aqi?.fetched_at} />
-          </div>
-          {aqi?.status === "LIVE" || aqi?.status === "STALE" ? (
-            <div>
-              <div className="text-2xl font-semibold text-white">
-                {aqi.aqi ?? "—"} <span className="text-xs font-normal text-slate-400">US AQI</span>
-              </div>
-              <div className="text-xs text-emerald-300">{aqi.category}</div>
-              <div className="text-[11px] text-slate-400 mt-1">
-                PM2.5: {aqi.pm25} µg/m³ • PM10: {aqi.pm10} µg/m³
-              </div>
-            </div>
-          ) : (
-            <div className="text-xs text-slate-400">Select a location to load Open-Meteo AQI.</div>
-          )}
-        </div>
-
-        <div className="surface-panel rounded-xl p-4 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-slate-400 flex items-center gap-1.5">
-              <ShieldAlert className="w-4 h-4 text-amber-400" /> Seismic (USGS)
-            </span>
-            <StatusBadge status={quakes?.status || "UNAVAILABLE"} timestamp={quakes?.fetched_at} />
-          </div>
-          {quakes?.events?.length ? (
-            <div>
-              <div className="text-sm font-semibold text-white truncate">{quakes.events[0].title}</div>
-              <div className="text-xs text-slate-400 mt-1">
-                {quakes.events[0].distance_km !== undefined
-                  ? `${quakes.events[0].distance_km} km away`
-                  : quakes.events[0].place}
-              </div>
-            </div>
-          ) : (
-            <div className="text-xs text-slate-400">No recent seismic events loaded.</div>
-          )}
-        </div>
-
-        <div className="surface-panel rounded-xl p-4 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="text-xs text-slate-400 flex items-center gap-1.5">
-              <Navigation className="w-4 h-4 text-purple-400" /> Traffic Flow
-            </span>
-            <StatusBadge status={traffic?.status || "UNAVAILABLE"} timestamp={traffic?.fetched_at} />
-          </div>
-          {traffic?.status === "LIVE" ? (
-            <div>
-              <div className="text-2xl font-semibold text-white">{traffic.current_speed_kmh} km/h</div>
-              <div className="text-xs text-slate-300">Congestion: {traffic.congestion_level}</div>
-            </div>
-          ) : (
-            <div className="text-[11px] text-slate-400 leading-relaxed">
-              {traffic?.reason || "Live traffic flow requires TOMTOM_API_KEY. OSRM routing is LIVE."}
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Map + Layer Controls + Nearby Real Facilities */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-        <div className="lg:col-span-2 space-y-2.5">
-          <div className="surface-panel rounded-xl p-3 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap gap-1.5">
-              {LAYER_KEYS.map((l) => (
+        {/* Right Floating Panel: Live Weather, AQI, Traffic, Seismic, GDACS */}
+        <div
+          className={`hidden lg:flex flex-col absolute top-14 right-12 bottom-12 z-10 transition-all duration-200 ${
+            showRightPanel ? "w-76 w-[300px]" : "w-9"
+          }`}
+        >
+          {showRightPanel ? (
+            <div className="surface-panel rounded-xl p-3 flex flex-col gap-2.5 h-full overflow-y-auto shadow-xl">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold text-white">Live Environmental &amp; Hazard Feed</span>
                 <button
-                  key={l.key}
                   type="button"
-                  onClick={() => setActiveLayers((prev) => ({ ...prev, [l.key]: !prev[l.key] }))}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium border transition-colors ${
-                    activeLayers[l.key]
-                      ? "bg-cyan-500/15 border-cyan-500/40 text-cyan-300"
-                      : "bg-slate-900 border-slate-800 text-slate-400"
-                  }`}
+                  onClick={() => setShowRightPanel(false)}
+                  className="p-1 rounded hover:bg-slate-800 text-slate-400"
+                  title="Collapse Right Panel"
                 >
-                  {l.label}
+                  <ChevronRight className="w-4 h-4" />
                 </button>
-              ))}
-            </div>
-            <select
-              value={radiusKm}
-              onChange={(e) => setRadiusKm(Number(e.target.value))}
-              className="px-2 py-1 rounded-md bg-slate-900 border border-slate-700 text-xs text-slate-200"
-            >
-              <option value={2}>2 km radius</option>
-              <option value={5}>5 km radius</option>
-              <option value={10}>10 km radius</option>
-              <option value={20}>20 km radius</option>
-            </select>
-          </div>
-
-          <CityMapLibre
-            lat={location.lat}
-            lon={location.lon}
-            pois={categories}
-            activeLayers={activeLayers}
-            routeGeoJson={routeInfo?.geometry || null}
-          />
-
-          {routeInfo && (
-            <div className="surface-panel rounded-xl p-3 flex items-center justify-between text-xs">
-              <div>
-                <span className="text-cyan-300 font-semibold">OSRM Route to {routeInfo.target}:</span>{" "}
-                <span className="text-white">{routeInfo.distance_km} km</span> •{" "}
-                <span className="text-emerald-300">{routeInfo.duration_min} min</span>
               </div>
-              <button
-                type="button"
-                onClick={() => setRouteInfo(null)}
-                className="text-slate-400 hover:text-white text-[11px]"
-              >
-                Clear Route
-              </button>
-            </div>
-          )}
-        </div>
 
-        {/* Nearby Verified Facilities */}
-        <div className="surface-panel rounded-xl p-4 flex flex-col gap-3 max-h-[560px]">
-          <div className="flex items-center justify-between">
-            <h2 className="text-sm font-semibold text-white flex items-center gap-1.5">
-              <Compass className="w-4 h-4 text-cyan-400" />
-              <span>Nearby Infrastructure</span>
-            </h2>
-            <StatusBadge status={intel?.pois_status || "UNAVAILABLE"} timestamp={intel?.pois_fetched_at} />
-          </div>
-
-          <div className="flex flex-wrap gap-1">
-            {LAYER_KEYS.slice(0, 6).map((c) => (
-              <button
-                key={c.key}
-                type="button"
-                onClick={() => setSelectedCat(c.key)}
-                className={`px-2 py-1 rounded text-[11px] font-medium ${
-                  selectedCat === c.key
-                    ? "bg-slate-800 text-cyan-300 border border-cyan-500/30"
-                    : "text-slate-400 hover:text-slate-200"
-                }`}
-              >
-                {c.label} ({(categories[c.key] || []).length})
-              </button>
-            ))}
-          </div>
-
-          <div className="flex-1 overflow-y-auto space-y-2 pr-1">
-            {location.lat === null ? (
-              <div className="text-xs text-slate-400 py-8 text-center">
-                Select a location or enable GPS to query OpenStreetMap Overpass infrastructure.
-              </div>
-            ) : activeList.length === 0 ? (
-              <div className="text-xs text-slate-400 py-8 text-center">
-                No {selectedCat.toLowerCase().replace("_", " ")} found within {radiusKm} km.
-              </div>
-            ) : (
-              activeList.map((poi) => (
-                <div
-                  key={poi.id}
-                  className="p-2.5 rounded-lg bg-slate-900/80 border border-slate-800 hover:border-slate-700 space-y-1"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="text-xs font-medium text-white">{poi.name}</div>
-                    <span className="text-[11px] font-mono text-cyan-300 shrink-0">
-                      {poi.distance_km} km {poi.direction}
+              {activeLayers.WEATHER && (
+                <div className="p-2.5 rounded-lg bg-slate-900/85 border border-slate-800 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-slate-400 flex items-center gap-1">
+                      <CloudSun className="w-3.5 h-3.5 text-cyan-400" /> Open-Meteo
                     </span>
+                    <StatusBadge status={weather?.status || "UNAVAILABLE"} timestamp={weather?.fetched_at} />
                   </div>
-                  {poi.opening_hours && (
-                    <div className="text-[11px] text-emerald-400">Hours: {poi.opening_hours}</div>
+                  {weather?.temp_c !== undefined && (
+                    <div className="text-sm font-semibold text-white">
+                      {weather.temp_c}°C • <span className="text-xs font-normal text-slate-300">{weather.weather_condition}</span>
+                    </div>
                   )}
-                  <div className="flex items-center justify-between pt-1">
-                    <span className="text-[10px] text-slate-500">{poi.source}</span>
-                    <button
-                      type="button"
-                      onClick={() => handleRouteToPOI(poi)}
-                      className="text-[11px] text-cyan-400 hover:text-cyan-300 font-medium"
-                    >
-                      Route (OSRM) →
-                    </button>
+                </div>
+              )}
+
+              {activeLayers.AIR_QUALITY && (
+                <div className="p-2.5 rounded-lg bg-slate-900/85 border border-slate-800 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-slate-400 flex items-center gap-1">
+                      <Wind className="w-3.5 h-3.5 text-emerald-400" /> Air Quality
+                    </span>
+                    <StatusBadge status={aqi?.status || "UNAVAILABLE"} timestamp={aqi?.fetched_at} />
+                  </div>
+                  {aqi?.aqi !== undefined && (
+                    <div className="text-xs text-slate-200">
+                      US AQI <strong className="text-white">{aqi.aqi}</strong> ({aqi.category}) • PM2.5: {aqi.pm25}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {activeLayers.TRAFFIC && (
+                <div className="p-2.5 rounded-lg bg-slate-900/85 border border-slate-800 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-slate-400 flex items-center gap-1">
+                      <Navigation className="w-3.5 h-3.5 text-purple-400" /> Traffic Flow
+                    </span>
+                    <StatusBadge status={traffic?.status || "UNAVAILABLE"} timestamp={traffic?.fetched_at} />
+                  </div>
+                  <div className="text-[11px] text-slate-300">
+                    {traffic?.status === "LIVE"
+                      ? `${traffic.current_speed_kmh} km/h (${traffic.congestion_level})`
+                      : "Traffic speed unavailable (no TOMTOM_API_KEY). OSM Roads & OSRM Routing active."}
                   </div>
                 </div>
-              ))
-            )}
-          </div>
+              )}
+
+              {activeLayers.EARTHQUAKES && (
+                <div className="p-2.5 rounded-lg bg-slate-900/85 border border-slate-800 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-slate-400 flex items-center gap-1">
+                      <ShieldAlert className="w-3.5 h-3.5 text-amber-400" /> USGS Seismic
+                    </span>
+                    <StatusBadge status={quakes?.status || "UNAVAILABLE"} timestamp={quakes?.fetched_at} />
+                  </div>
+                  {(quakes?.events || []).slice(0, 2).map((q: any, i: number) => (
+                    <div key={i} className="text-[11px] text-slate-300 truncate">
+                      {q.title} {q.distance_km !== undefined ? `(${q.distance_km} km)` : ""}
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {activeLayers.FLOOD_ALERTS && gdacsAlerts && (
+                <div className="p-2.5 rounded-lg bg-slate-900/85 border border-slate-800 space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[11px] text-slate-400">GDACS Disasters</span>
+                    <StatusBadge status={gdacsAlerts.status || "UNAVAILABLE"} timestamp={gdacsAlerts.fetched_at} />
+                  </div>
+                  {(gdacsAlerts.events || []).slice(0, 2).map((ev: any, i: number) => (
+                    <div key={i} className="text-[11px] text-amber-300 truncate">
+                      {ev.title} ({ev.alert_level})
+                    </div>
+                  ))}
+                </div>
+              )}
+
+              {routeInfo && (
+                <div className="p-2.5 rounded-lg bg-cyan-500/10 border border-cyan-500/30 text-xs space-y-1">
+                  <div className="font-semibold text-cyan-300">OSRM Route → {routeInfo.target}</div>
+                  <div className="text-white">
+                    {routeInfo.distance_km} km • {routeInfo.duration_min} min
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setRouteInfo(null)}
+                    className="text-[10px] text-slate-400 hover:text-white"
+                  >
+                    Clear Route
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setShowRightPanel(true)}
+              className="surface-panel rounded-lg p-2 text-cyan-300 hover:text-white"
+              title="Expand Telemetry Feed"
+            >
+              <ChevronLeft className="w-4 h-4" />
+            </button>
+          )}
         </div>
       </div>
     </div>

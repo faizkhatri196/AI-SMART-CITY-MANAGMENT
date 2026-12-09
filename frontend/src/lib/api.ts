@@ -138,6 +138,9 @@ export const searchLocations = (q: string) =>
 export const fetchRadiusIntel = (lat: number, lon: number, radius_km = 5.0, category = "ALL") =>
   apiFetch(`/location/radius-intel?lat=${lat}&lon=${lon}&radius_km=${radius_km}&category=${encodeURIComponent(category)}`);
 
+export const fetchRoadNetwork = (lat: number, lon: number, radius_km = 3.0) =>
+  apiFetch(`/location/roads?lat=${lat}&lon=${lon}&radius_km=${radius_km}`);
+
 export const fetchRoute = (startLat: number, startLon: number, endLat: number, endLon: number, profile = "driving") =>
   apiFetch(`/location/route?start_lat=${startLat}&start_lon=${startLon}&end_lat=${endLat}&end_lon=${endLon}&profile=${profile}`);
 

@@ -96,6 +96,15 @@ async def get_radius_intelligence(
     return await location_intelligence_service.get_radius_intelligence(lat, lon, radius_km, category)
 
 
+@router.get("/location/roads")
+async def get_road_network(
+    lat: float = Query(..., ge=-90, le=90),
+    lon: float = Query(..., ge=-180, le=180),
+    radius_km: float = Query(3.0, ge=0.5, le=8.0),
+):
+    return await location_intelligence_service.fetch_road_network_geojson(lat, lon, radius_km)
+
+
 @router.get("/location/route")
 async def get_route(
     start_lat: float = Query(..., ge=-90, le=90),

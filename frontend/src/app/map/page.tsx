@@ -34,6 +34,7 @@ export default function LiveMapPage() {
         city: "Map Pin",
         address: `${clickedLat.toFixed(4)}, ${clickedLon.toFixed(4)}`,
         source: "MAP_PICKER",
+        status: "MANUAL",
       });
       return;
     }

@@ -3,7 +3,7 @@
 import React, { useEffect, useState } from "react";
 import { Navigation, Route as RouteIcon } from "lucide-react";
 import { useAuth } from "@/lib/auth";
-import { fetchCityState, fetchRoute } from "@/lib/api";
+import { fetchCityState, fetchRoadNetwork, fetchRoute } from "@/lib/api";
 import { LocationSelectorBar } from "@/components/LocationSelectorBar";
 import { CityMapLibre } from "@/components/CityMapLibre";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -11,6 +11,7 @@ import { StatusBadge } from "@/components/StatusBadge";
 export default function TrafficIntelligencePage() {
   const { location } = useAuth();
   const [traffic, setTraffic] = useState<any>(null);
+  const [roadsGeoJson, setRoadsGeoJson] = useState<any>(null);
   const [destLat, setDestLat] = useState("");
   const [destLon, setDestLon] = useState("");
   const [profile, setProfile] = useState("driving");
@@ -21,6 +22,9 @@ export default function TrafficIntelligencePage() {
     if (location.lat !== null && location.lon !== null) {
       fetchCityState(location.lat, location.lon)
         .then((res) => setTraffic(res.traffic))
+        .catch(() => {});
+      fetchRoadNetwork(location.lat, location.lon, 3.5)
+        .then((res) => setRoadsGeoJson(res.geojson))
         .catch(() => {});
     }
   }, [location.lat, location.lon]);
@@ -63,6 +67,7 @@ export default function TrafficIntelligencePage() {
           <CityMapLibre
             lat={location.lat}
             lon={location.lon}
+            roadsGeoJson={roadsGeoJson}
             routeGeoJson={routeData?.primary_route?.geometry || null}
             heightClass="h-[480px]"
             onMapClick={(lat, lon) => {
