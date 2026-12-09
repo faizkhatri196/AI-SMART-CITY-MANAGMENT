@@ -17,12 +17,16 @@ import { StatusBadge } from "@/components/StatusBadge";
 
 const LIFECYCLE = [
   "REPORTED",
+  "UNDER_REVIEW",
   "VERIFIED",
   "DISPATCHED",
   "RESPONDING",
   "ON_SCENE",
   "CONTAINED",
   "RESOLVED",
+  "ESCALATED",
+  "REJECTED",
+  "CANCELLED",
 ];
 
 export default function EmergencyOpsPage() {

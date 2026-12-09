@@ -26,16 +26,17 @@ export function Sidebar() {
   const role = user?.role;
 
   const navItems = [
-    { href: "/", label: "Home", icon: Home, show: true },
-    { href: "/command-center", label: "Command Centre", icon: Activity, show: true },
+    { href: "/", label: "Public Home", icon: Home, show: true },
+    { href: "/explore", label: "Explore City", icon: Compass, show: true },
+    { href: "/operations", label: "City Operations", icon: Activity, show: true },
     { href: "/map", label: "2D GIS Map", icon: Map, show: true },
     { href: "/digital-twin", label: "3D Digital Twin", icon: Box, show: true },
     { href: "/traffic", label: "Traffic & Routing", icon: Navigation, show: true },
     { href: "/citizen", label: "Citizen Portal & SOS", icon: Compass, show: true },
-    { href: "/portal/fire", label: "Fire Department", icon: Flame, show: role === "FIRE_DEPARTMENT" || role === "CITY_OPERATOR" || isAdmin },
-    { href: "/portal/police", label: "Police Command", icon: Shield, show: role === "POLICE" || role === "CITY_OPERATOR" || isAdmin },
-    { href: "/portal/hospital", label: "Hospital Desk", icon: Hospital, show: role === "HOSPITAL" || role === "CITY_OPERATOR" || isAdmin },
-    { href: "/portal/ems", label: "Ambulance / EMS", icon: Siren, show: role === "AMBULANCE_EMS" || role === "CITY_OPERATOR" || isAdmin },
+    { href: "/fire", label: "Fire Department", icon: Flame, show: role === "FIRE_DEPARTMENT" || role === "CITY_OPERATOR" || isAdmin },
+    { href: "/police", label: "Police Command", icon: Shield, show: role === "POLICE" || role === "CITY_OPERATOR" || isAdmin },
+    { href: "/hospital", label: "Hospital Desk", icon: Hospital, show: role === "HOSPITAL" || role === "CITY_OPERATOR" || isAdmin },
+    { href: "/ambulance", label: "Ambulance / EMS", icon: Siren, show: role === "AMBULANCE_EMS" || role === "CITY_OPERATOR" || isAdmin },
     { href: "/emergency", label: "Emergency Ops", icon: AlertTriangle, show: isOperator },
     { href: "/agents", label: "AI Intelligence", icon: Bot, show: isOperator },
     { href: "/admin", label: "Admin & Audit", icon: Users, show: isAdmin },

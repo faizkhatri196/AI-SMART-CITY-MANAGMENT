@@ -2,11 +2,13 @@
 
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { ShieldCheck, Wifi, WifiOff, LogIn, LogOut, User as UserIcon } from "lucide-react";
 import { useAuth } from "@/lib/auth";
 import { listQueuedSOS, syncOfflineSOSQueue } from "@/lib/offlineQueue";
 
 export function Navbar() {
+  const router = useRouter();
   const { user, logout, location } = useAuth();
   const [online, setOnline] = useState(true);
   const [queuedCount, setQueuedCount] = useState(0);
@@ -72,11 +74,10 @@ export function Navbar() {
         ) : null}
 
         <span
-          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border ${
-            online
-              ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/25"
-              : "bg-amber-500/15 text-amber-300 border-amber-500/30"
-          }`}
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border ${online
+            ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/25"
+            : "bg-amber-500/15 text-amber-300 border-amber-500/30"
+            }`}
         >
           {online ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
           <span className="hidden sm:inline">{online ? "Online" : "Offline"}</span>
@@ -94,7 +95,10 @@ export function Navbar() {
             </div>
             <button
               type="button"
-              onClick={() => logout()}
+              onClick={async () => {
+                await logout();
+                router.push("/");
+              }}
               className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300"
               title="Sign Out"
             >

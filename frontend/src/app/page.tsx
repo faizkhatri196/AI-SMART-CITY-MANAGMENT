@@ -53,7 +53,7 @@ const CAPABILITIES = [
   {
     title: "5. Department Coordination",
     desc: "Dedicated role-based portals for Police, Fire, Hospitals, Ambulance/EMS, and City Operations.",
-    href: "/command-center",
+    href: "/operations",
     icon: Shield,
     accent: "text-blue-400",
   },
@@ -79,11 +79,11 @@ const WORKFLOW_STEPS = [
 
 const DEPARTMENTS = [
   { title: "Citizens", href: "/citizen", icon: Compass, desc: "Report emergencies, share GPS, track status, and find nearby facilities." },
-  { title: "Police", href: "/portal/police", icon: Shield, desc: "Coordinate patrols, manage public safety incidents, and road access." },
-  { title: "Fire Department", href: "/portal/fire", icon: Flame, desc: "Inspect 3D fire scenes, nearby hydrants, and dispatch fire units." },
-  { title: "Hospitals", href: "/portal/hospital", icon: Hospital, desc: "Receive emergency intake notifications and coordinate trauma arrivals." },
-  { title: "Ambulance / EMS", href: "/portal/ems", icon: Siren, desc: "View assigned calls, calculate emergency routes, and log arrival." },
-  { title: "City Operations", href: "/command-center", icon: Activity, desc: "Monitor citywide incidents, traffic, hazards, and multi-agency response." },
+  { title: "Police", href: "/police", icon: Shield, desc: "Coordinate patrols, manage public safety incidents, and road access." },
+  { title: "Fire Department", href: "/fire", icon: Flame, desc: "Inspect 3D fire scenes, nearby hydrants, and dispatch fire units." },
+  { title: "Hospitals", href: "/hospital", icon: Hospital, desc: "Receive emergency intake notifications and coordinate trauma arrivals." },
+  { title: "Ambulance / EMS", href: "/ambulance", icon: Siren, desc: "View assigned calls, calculate emergency routes, and log arrival." },
+  { title: "City Operations", href: "/operations", icon: Activity, desc: "Monitor citywide incidents, traffic, hazards, and multi-agency response." },
 ];
 
 export default function PublicLandingPage() {
@@ -91,7 +91,7 @@ export default function PublicLandingPage() {
   const [heroMode, setHeroMode] = useState<"IMAGE" | "3D_GLOBE">("IMAGE");
 
   return (
-    <div className="max-w-7xl mx-auto space-y-14 pb-12">
+    <div className="max-w-7xl mx-auto px-4 sm:px-6 py-6 space-y-14 pb-12">
       {/* 2.2 Hero Section */}
       <section className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-center pt-2">
         <div className="lg:col-span-6 space-y-5">
@@ -114,8 +114,22 @@ export default function PublicLandingPage() {
               href="/explore"
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-sm transition-colors"
             >
-              <span>EXPLORE CITYVERSE</span>
+              <span>Explore CityVerse</span>
               <ArrowRight className="w-4 h-4" />
+            </Link>
+
+            <Link
+              href={user && user.role === "CITIZEN" ? "/citizen" : "/login?portal=citizen"}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-100 font-medium text-sm"
+            >
+              <span>Citizen Sign In</span>
+            </Link>
+
+            <Link
+              href={user && user.role !== "CITIZEN" ? getPortalForRole(user.role) : "/login?portal=department"}
+              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-purple-500/40 text-purple-200 font-medium text-sm"
+            >
+              <span>{user && user.role !== "CITIZEN" ? `Portal (${user.role})` : "Department Sign In"}</span>
             </Link>
 
             <Link
@@ -123,14 +137,7 @@ export default function PublicLandingPage() {
               className="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-red-600/90 hover:bg-red-500 text-white font-semibold text-sm transition-colors"
             >
               <AlertTriangle className="w-4 h-4" />
-              <span>REPORT AN EMERGENCY</span>
-            </Link>
-
-            <Link
-              href={user ? getPortalForRole(user.role) : "/login"}
-              className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-700 text-slate-200 font-medium text-sm"
-            >
-              <span>{user ? `My Portal (${user.role})` : "Sign In"}</span>
+              <span>Report Emergency</span>
             </Link>
           </div>
         </div>
@@ -240,10 +247,10 @@ export default function PublicLandingPage() {
             with building-level 3D fire &amp; smoke simulations, hydrant lookup, and OSRM emergency routing.
           </p>
           <Link
-            href="/command-center"
+            href="/operations"
             className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-semibold"
           >
-            <span>OPEN COMMAND CENTRE</span>
+            <span>OPEN CITY OPERATIONS</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </Link>
         </div>

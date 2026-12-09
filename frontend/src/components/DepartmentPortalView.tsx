@@ -18,12 +18,16 @@ import { LocationSelectorBar } from "./LocationSelectorBar";
 
 const LIFECYCLE = [
   "REPORTED",
+  "UNDER_REVIEW",
   "VERIFIED",
   "DISPATCHED",
   "RESPONDING",
   "ON_SCENE",
   "CONTAINED",
   "RESOLVED",
+  "ESCALATED",
+  "REJECTED",
+  "CANCELLED",
 ];
 
 interface DepartmentPortalViewProps {

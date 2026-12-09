@@ -63,15 +63,15 @@ export function getPortalForRole(role?: string): string {
     case "ADMIN":
       return "/admin";
     case "CITY_OPERATOR":
-      return "/command-center";
+      return "/operations";
     case "FIRE_DEPARTMENT":
-      return "/portal/fire";
+      return "/fire";
     case "POLICE":
-      return "/portal/police";
+      return "/police";
     case "HOSPITAL":
-      return "/portal/hospital";
+      return "/hospital";
     case "AMBULANCE_EMS":
-      return "/portal/ems";
+      return "/ambulance";
     case "CITIZEN":
     default:
       return "/citizen";

@@ -94,16 +94,24 @@ function createGeodesicCircle(lon: number, lat: number, radiusKm: number, points
   };
 }
 
-// Reliable, zero-API-key tile style (OpenStreetMap zoom 0-19 + Esri World Imagery zoom 0-18)
+// Reliable basemap style: uses MapTiler Streets when NEXT_PUBLIC_MAPTILER_KEY is set, otherwise OpenStreetMap (0-19) + Esri World Imagery (0-18)
+const MAPTILER_KEY = process.env.NEXT_PUBLIC_MAPTILER_KEY;
+const STREETS_TILES = MAPTILER_KEY
+  ? [`https://api.maptiler.com/maps/streets-v2/256/{z}/{x}/{y}.png?key=${MAPTILER_KEY}`]
+  : ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"];
+const STREETS_ATTR = MAPTILER_KEY
+  ? "© MapTiler © OpenStreetMap contributors"
+  : "© OpenStreetMap contributors";
+
 const BASE_RASTER_STYLE: any = {
   version: 8,
   sources: {
     "osm-streets": {
       type: "raster",
-      tiles: ["https://tile.openstreetmap.org/{z}/{x}/{y}.png"],
+      tiles: STREETS_TILES,
       tileSize: 256,
       maxzoom: 19,
-      attribution: "© OpenStreetMap contributors",
+      attribution: STREETS_ATTR,
     },
     "esri-satellite": {
       type: "raster",
