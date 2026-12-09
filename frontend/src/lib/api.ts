@@ -1,170 +1,236 @@
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "https://ai-smart-city-managment.onrender.com/api/v1";
-const WS_BASE = process.env.NEXT_PUBLIC_WS_BASE || "wss://ai-smart-city-managment.onrender.com/ws/city";
+const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000/api/v1";
+const WS_BASE = process.env.NEXT_PUBLIC_WS_BASE || "ws://localhost:8000/ws/city";
 
-export async function fetchCityState() {
+export interface AuthUser {
+  id: string;
+  email: string;
+  full_name: string;
+  role: string;
+  department?: string;
+  is_active: boolean;
+}
+
+function getStoredAccessToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem("cv_access_token");
+}
+
+function getStoredRefreshToken(): string | null {
+  if (typeof window === "undefined") return null;
+  return localStorage.getItem("cv_refresh_token");
+}
+
+export function setAuthTokens(access: string, refresh: string, user: AuthUser) {
+  if (typeof window === "undefined") return;
+  localStorage.setItem("cv_access_token", access);
+  localStorage.setItem("cv_refresh_token", refresh);
+  localStorage.setItem("cv_user", JSON.stringify(user));
+}
+
+export function clearAuthTokens() {
+  if (typeof window === "undefined") return;
+  localStorage.removeItem("cv_access_token");
+  localStorage.removeItem("cv_refresh_token");
+  localStorage.removeItem("cv_user");
+}
+
+async function tryRefreshToken(): Promise<string | null> {
+  const refresh = getStoredRefreshToken();
+  if (!refresh) return null;
   try {
-    const res = await fetch(`${API_BASE}/city/state`);
-    if (!res.ok) throw new Error("Failed to fetch city state");
-    return await res.json();
-  } catch (err) {
-    console.warn("Using fallback client state:", err);
+    const res = await fetch(`${API_BASE}/auth/refresh`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ refresh_token: refresh }),
+    });
+    if (!res.ok) {
+      clearAuthTokens();
+      return null;
+    }
+    const data = await res.json();
+    setAuthTokens(data.access_token, data.refresh_token, data.user);
+    return data.access_token;
+  } catch {
     return null;
   }
 }
 
-export async function detectLocation(lat?: number, lon?: number, tz?: string, lang?: string) {
-  try {
-    const params = new URLSearchParams();
-    if (lat !== undefined) params.append("lat", lat.toString());
-    if (lon !== undefined) params.append("lon", lon.toString());
-    
-    const clientTz = tz || (typeof Intl !== "undefined" ? Intl.DateTimeFormat().resolvedOptions().timeZone : "");
-    const clientLang = lang || (typeof navigator !== "undefined" ? navigator.language : "");
-    
-    if (clientTz) params.append("user_tz", clientTz);
-    if (clientLang) params.append("user_lang", clientLang);
-
-    const res = await fetch(`${API_BASE}/location/detect?${params.toString()}`);
-    return await res.json();
-  } catch (err) {
-    return null;
+export async function apiFetch<T = any>(path: string, options: RequestInit = {}): Promise<T> {
+  const headers = new Headers(options.headers || {});
+  if (!headers.has("Content-Type") && options.body && typeof options.body === "string") {
+    headers.set("Content-Type", "application/json");
   }
-}
-
-export async function fetchRadiusIntel(lat: number, lon: number, radius_km: number = 5.0, category: string = "ALL") {
-  try {
-    const res = await fetch(`${API_BASE}/location/radius-intel?lat=${lat}&lon=${lon}&radius_km=${radius_km}&category=${category}`);
-    return await res.json();
-  } catch (err) {
-    return null;
+  const token = getStoredAccessToken();
+  if (token) {
+    headers.set("Authorization", `Bearer ${token}`);
   }
-}
 
-export async function fetchLocationInsights(lat: number, lon: number) {
-  try {
-    const res = await fetch(`${API_BASE}/location/insights?lat=${lat}&lon=${lon}`);
-    return await res.json();
-  } catch (err) {
-    return null;
+  let res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  if (res.status === 401 && getStoredRefreshToken()) {
+    const newAccess = await tryRefreshToken();
+    if (newAccess) {
+      headers.set("Authorization", `Bearer ${newAccess}`);
+      res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+    }
   }
-}
 
-export async function fetchSmartAlerts() {
-  try {
-    const res = await fetch(`${API_BASE}/location/alerts`);
-    return await res.json();
-  } catch (err) {
-    return { alerts: [] };
+  if (!res.ok) {
+    let detail = `Request failed (${res.status})`;
+    try {
+      const errBody = await res.json();
+      detail = errBody.detail || detail;
+    } catch {
+      // ignore parse error
+    }
+    throw new Error(detail);
   }
+  return res.json();
 }
 
-export async function globalSearch(q: string = "", category?: string) {
-  try {
-    const params = new URLSearchParams({ q });
-    if (category) params.append("category", category);
-    const res = await fetch(`${API_BASE}/search?${params.toString()}`);
-    return await res.json();
-  } catch (err) {
-    return { results: [] };
-  }
-}
-
-export async function fetchLocationSummary(loc_id: string) {
-  const res = await fetch(`${API_BASE}/search/summary?loc_id=${encodeURIComponent(loc_id)}`);
-  return await res.json();
-}
-
-export async function simulateScenario(scenario_key: string, severity: number = 8, location: string = "District 4") {
-  const res = await fetch(`${API_BASE}/scenario/simulate`, {
+// Auth
+export const loginUser = (email: string, password: string) =>
+  apiFetch<{ access_token: string; refresh_token: string; user: AuthUser }>("/auth/login", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ scenario_key, severity, location })
+    body: JSON.stringify({ email, password }),
   });
-  return await res.json();
-}
 
-export async function sendCopilotQuery(query: string, user_lat?: number, user_lon?: number) {
-  const res = await fetch(`${API_BASE}/copilot/query`, {
+export const registerUser = (email: string, full_name: string, password: string) =>
+  apiFetch<{ access_token: string; refresh_token: string; user: AuthUser }>("/auth/register", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ query, user_lat, user_lon })
+    body: JSON.stringify({ email, full_name, password }),
   });
-  return await res.json();
-}
 
-export async function fetchAgentsStatus() {
+export const logoutUser = async () => {
+  const refresh = getStoredRefreshToken();
   try {
-    const res = await fetch(`${API_BASE}/agents/status`);
-    if (!res.ok) throw new Error("Failed to fetch agents");
-    return await res.json();
-  } catch (err) {
-    return { agents: [] };
+    await apiFetch("/auth/logout", {
+      method: "POST",
+      body: JSON.stringify({ refresh_token: refresh }),
+    });
+  } finally {
+    clearAuthTokens();
   }
-}
+};
 
-export async function triggerAgentsCycle() {
-  const res = await fetch(`${API_BASE}/agents/run-cycle`, { method: "POST" });
-  return await res.json();
-}
-
-export async function triggerDisaster(disaster_type: string, severity: number = 8, location: string = "District 4") {
-  const res = await fetch(`${API_BASE}/disaster/trigger`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ disaster_type, severity, location })
+export const fetchMe = () => apiFetch<{ user: AuthUser }>("/auth/me");
+export const fetchUsers = () => apiFetch<{ users: AuthUser[]; available_roles: string[] }>("/users");
+export const updateUserRole = (userId: string, role: string, is_active?: boolean) =>
+  apiFetch(`/users/${userId}/role`, {
+    method: "PATCH",
+    body: JSON.stringify({ role, is_active }),
   });
-  return await res.json();
+export const fetchAuditLogs = (limit = 50) => apiFetch(`/audit-logs?limit=${limit}`);
+
+// Location & Live Data
+export async function detectLocation(lat?: number, lon?: number, accuracy?: number) {
+  const params = new URLSearchParams();
+  if (lat !== undefined) params.append("lat", lat.toString());
+  if (lon !== undefined) params.append("lon", lon.toString());
+  if (accuracy !== undefined) params.append("gps_accuracy_m", accuracy.toString());
+  if (typeof Intl !== "undefined") params.append("user_tz", Intl.DateTimeFormat().resolvedOptions().timeZone);
+  if (typeof navigator !== "undefined") params.append("user_lang", navigator.language);
+  return apiFetch(`/location/detect?${params.toString()}`);
 }
 
-export async function resolveDisaster() {
-  const res = await fetch(`${API_BASE}/disaster/resolve`, { method: "POST" });
-  return await res.json();
-}
+export const searchLocations = (q: string) =>
+  apiFetch(`/location/search?q=${encodeURIComponent(q)}`);
 
-export async function submitCitizenSOS(name: string, location: string, type: string, description: string) {
-  const res = await fetch(`${API_BASE}/citizen/sos`, {
+export const fetchRadiusIntel = (lat: number, lon: number, radius_km = 5.0, category = "ALL") =>
+  apiFetch(`/location/radius-intel?lat=${lat}&lon=${lon}&radius_km=${radius_km}&category=${encodeURIComponent(category)}`);
+
+export const fetchRoadNetwork = (lat: number, lon: number, radius_km = 3.0) =>
+  apiFetch(`/location/roads?lat=${lat}&lon=${lon}&radius_km=${radius_km}`);
+
+export const fetchRoute = (startLat: number, startLon: number, endLat: number, endLon: number, profile = "driving") =>
+  apiFetch(`/location/route?start_lat=${startLat}&start_lon=${startLon}&end_lat=${endLat}&end_lon=${endLon}&profile=${profile}`);
+
+export const fetchCityState = (lat?: number, lon?: number) => {
+  const qs = lat !== undefined && lon !== undefined ? `?lat=${lat}&lon=${lon}` : "";
+  return apiFetch(`/city/state${qs}`);
+};
+
+export const fetchPublicAlerts = (lat?: number, lon?: number) => {
+  const qs = lat !== undefined && lon !== undefined ? `?lat=${lat}&lon=${lon}` : "";
+  return apiFetch(`/alerts${qs}`);
+};
+
+// Emergency Operations & SOS
+export const submitCitizenSOS = (payload: {
+  category: string;
+  description: string;
+  latitude?: number;
+  longitude?: number;
+  address?: string;
+  location_source: string;
+  gps_accuracy_m?: number;
+  image_data?: string;
+  severity?: string;
+  client_submission_id?: string;
+}) =>
+  apiFetch("/citizen/sos", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ name, location, type, description })
+    body: JSON.stringify(payload),
   });
-  return await res.json();
-}
 
-export async function fetchPendingApprovals() {
-  const res = await fetch(`${API_BASE}/human-approval/pending`);
-  return await res.json();
-}
+export const fetchMySOS = () => apiFetch("/citizen/sos/my");
+export const trackIncident = (trackingId: string) => apiFetch(`/incidents/track/${encodeURIComponent(trackingId)}`);
+export const fetchActiveIncidents = (status?: string) =>
+  apiFetch(`/incidents/active${status ? `?status=${encodeURIComponent(status)}` : ""}`);
+export const updateIncidentStatus = (
+  incidentId: string,
+  payload: { status: string; note?: string; assigned_department?: string; severity?: string; resource_id?: string }
+) =>
+  apiFetch(`/incidents/${incidentId}/status`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+export const fetchResources = () => apiFetch("/resources");
 
-export async function processHumanApproval(req_id: string, approved: boolean, comment: string = "") {
-  const res = await fetch(`${API_BASE}/human-approval/process`, {
+// AI & Simulations
+export const sendCopilotQuery = (query: string, user_lat?: number, user_lon?: number) =>
+  apiFetch("/copilot/query", {
     method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ req_id, approved, comment })
+    body: JSON.stringify({ query, user_lat, user_lon }),
   });
-  return await res.json();
-}
 
-export async function fetchAIGatewayTelemetry() {
-  const res = await fetch(`${API_BASE}/telemetry/ai-gateway`);
-  return await res.json();
-}
+export const fetchAgentsStatus = () => apiFetch("/agents/status");
+export const triggerAgentsCycle = (lat?: number, lon?: number) => {
+  const qs = lat !== undefined && lon !== undefined ? `?lat=${lat}&lon=${lon}` : "";
+  return apiFetch(`/agents/run-cycle${qs}`, { method: "POST" });
+};
+export const simulateScenario = (scenario_key: string, severity = 8, location = "Selected Sector") =>
+  apiFetch("/scenario/simulate", {
+    method: "POST",
+    body: JSON.stringify({ scenario_key, severity, location }),
+  });
+export const triggerDisaster = (disaster_type: string, severity = 8, location = "Selected Sector", lat?: number, lon?: number) =>
+  apiFetch("/disaster/trigger", {
+    method: "POST",
+    body: JSON.stringify({ disaster_type, severity, location, lat, lon }),
+  });
+export const resolveDisaster = () => apiFetch("/disaster/resolve", { method: "POST" });
+export const fetchPendingApprovals = () => apiFetch("/human-approval/pending");
+export const processHumanApproval = (req_id: string, approved: boolean, comment = "") =>
+  apiFetch("/human-approval/process", {
+    method: "POST",
+    body: JSON.stringify({ req_id, approved, comment }),
+  });
+export const fetchAIGatewayTelemetry = () => apiFetch("/telemetry/ai-gateway");
 
-export function createCityWebSocket(onMessage: (event: any) => void) {
-  let ws: WebSocket | null = null;
+export function createCityWebSocket(onMessage: (event: any) => void): WebSocket | null {
+  const token = getStoredAccessToken();
+  if (!token) return null;
   try {
-    ws = new WebSocket(WS_BASE);
-    ws.onopen = () => console.log("CityVerse WebSocket connected");
+    const ws = new WebSocket(`${WS_BASE}?token=${encodeURIComponent(token)}`);
     ws.onmessage = (e) => {
       try {
-        const data = JSON.parse(e.data);
-        onMessage(data);
-      } catch (err) {
-        console.error("WS Parse error", err);
+        onMessage(JSON.parse(e.data));
+      } catch {
+        // ignore parse errors
       }
     };
-    ws.onerror = (e) => console.warn("WS error", e);
-  } catch (e) {
-    console.warn("Could not initiate WS connection", e);
+    return ws;
+  } catch {
+    return null;
   }
-  return ws;
 }

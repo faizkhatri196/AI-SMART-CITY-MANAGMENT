@@ -1,74 +1,108 @@
 "use client";
 
-import React, { useState, useEffect } from "react";
-import { Activity, ShieldAlert, Cpu, Radio } from "lucide-react";
-import { GlobalAISearch } from "@/components/GlobalAISearch";
+import React, { useEffect, useState } from "react";
+import Link from "next/link";
+import { ShieldCheck, Wifi, WifiOff, LogIn, LogOut, User as UserIcon } from "lucide-react";
+import { useAuth } from "@/lib/auth";
+import { listQueuedSOS, syncOfflineSOSQueue } from "@/lib/offlineQueue";
 
-interface NavbarProps {
-  activeIncidentsCount?: number;
-  pendingApprovalsCount?: number;
-  onSelectLocation?: (loc: any) => void;
-}
-
-export const Navbar: React.FC<NavbarProps> = ({
-  activeIncidentsCount = 0,
-  pendingApprovalsCount = 0,
-  onSelectLocation,
-}) => {
-  const [timeStr, setTimeStr] = useState<string>("");
+export function Navbar() {
+  const { user, logout, location } = useAuth();
+  const [online, setOnline] = useState(true);
+  const [queuedCount, setQueuedCount] = useState(0);
 
   useEffect(() => {
-    const updateTime = () => {
-      const now = new Date();
-      setTimeStr(now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' }));
+    setOnline(typeof navigator !== "undefined" ? navigator.onLine : true);
+    const refreshQueue = async () => {
+      const items = await listQueuedSOS();
+      setQueuedCount(items.filter((i) => i.delivery_status !== "DELIVERED").length);
     };
-    updateTime();
-    const interval = setInterval(updateTime, 1000);
-    return () => clearInterval(interval);
+    refreshQueue();
+
+    const onOnline = async () => {
+      setOnline(true);
+      await syncOfflineSOSQueue();
+      await refreshQueue();
+    };
+    const onOffline = () => setOnline(false);
+
+    window.addEventListener("online", onOnline);
+    window.addEventListener("offline", onOffline);
+    const timer = setInterval(refreshQueue, 10000);
+    return () => {
+      window.removeEventListener("online", onOnline);
+      window.removeEventListener("offline", onOffline);
+      clearInterval(timer);
+    };
   }, []);
 
   return (
-    <header className="h-16 w-full glass-panel border-b border-white/10 flex items-center justify-between px-6 z-40 sticky top-0 gap-4">
-      {/* Brand & System Status */}
-      <div className="flex items-center space-x-4 shrink-0">
-        <div className="flex items-center space-x-2">
-          <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-cyanGlow to-blueGlow flex items-center justify-center shadow-lg shadow-cyanGlow/20">
-            <Cpu className="w-5 h-5 text-darkBg" />
+    <header className="h-14 border-b border-slate-800/80 bg-[#080c14]/95 backdrop-blur-md px-4 flex items-center justify-between sticky top-0 z-30">
+      <div className="flex items-center gap-3">
+        <Link href="/" className="flex items-center gap-2.5">
+          <div className="w-8 h-8 rounded-lg bg-cyan-500/15 border border-cyan-500/40 flex items-center justify-center">
+            <ShieldCheck className="w-4 h-4 text-cyan-400" />
           </div>
           <div>
-            <h1 className="text-lg font-bold tracking-wider text-transparent bg-clip-text bg-gradient-to-r from-cyanGlow via-blueGlow to-white">
-              CITYVERSE AI
-            </h1>
-            <p className="text-[10px] text-cyan-400/80 tracking-widest uppercase font-mono">
-              AUTONOMOUS CITY OS v1.0
-            </p>
+            <div className="text-sm font-semibold tracking-tight text-white leading-none">
+              CityVerse <span className="text-cyan-400">OS</span>
+            </div>
+            <div className="text-[10px] text-slate-400 font-mono mt-0.5">
+              SMART CITY &amp; EMERGENCY INTELLIGENCE
+            </div>
           </div>
-        </div>
-
-        <div className="hidden lg:flex items-center space-x-2 px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/30">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-          <span className="text-xs text-emerald-400 font-mono">ONLINE</span>
-        </div>
+        </Link>
       </div>
 
-      {/* Center Global AI Search Bar */}
-      <div className="flex-1 flex justify-center max-w-xl">
-        <GlobalAISearch onSelectLocation={onSelectLocation} />
-      </div>
+      <div className="flex items-center gap-2.5">
+        {location.city ? (
+          <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-slate-900 border border-slate-800 text-xs text-slate-300">
+            <span className="w-1.5 h-1.5 rounded-full bg-cyan-400" />
+            {location.city}
+          </span>
+        ) : null}
 
-      {/* Right Controls */}
-      <div className="flex items-center space-x-4 shrink-0">
-        {pendingApprovalsCount > 0 && (
-          <div className="flex items-center space-x-1.5 px-3 py-1 rounded-full bg-amber-500/20 border border-amber-500/50 text-amber-300 text-xs font-mono animate-bounce cursor-pointer">
-            <ShieldAlert className="w-4 h-4" />
-            <span>{pendingApprovalsCount} Safety Overrides</span>
+        <span
+          className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-md text-xs font-medium border ${
+            online
+              ? "bg-emerald-500/10 text-emerald-400 border-emerald-500/25"
+              : "bg-amber-500/15 text-amber-300 border-amber-500/30"
+          }`}
+        >
+          {online ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
+          <span className="hidden sm:inline">{online ? "Online" : "Offline Mode"}</span>
+          {queuedCount > 0 ? <span className="ml-1 px-1.5 rounded bg-amber-500/20 text-[10px]">{queuedCount} queued</span> : null}
+        </span>
+
+        {user ? (
+          <div className="flex items-center gap-2">
+            <div className="hidden sm:flex items-center gap-2 px-2.5 py-1 rounded-md bg-slate-900 border border-slate-800 text-xs">
+              <UserIcon className="w-3.5 h-3.5 text-cyan-400" />
+              <span className="text-slate-200 font-medium">{user.full_name}</span>
+              <span className="px-1.5 py-0.5 rounded bg-purple-500/15 text-purple-300 text-[10px] font-mono">
+                {user.role}
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => logout()}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-md bg-slate-900 hover:bg-slate-800 border border-slate-700 text-xs text-slate-300"
+              title="Sign Out"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span className="hidden sm:inline">Sign Out</span>
+            </button>
           </div>
+        ) : (
+          <Link
+            href="/login"
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-xs font-medium text-cyan-300"
+          >
+            <LogIn className="w-3.5 h-3.5" />
+            <span>Sign In</span>
+          </Link>
         )}
-
-        <div className="hidden sm:flex items-center space-x-2 bg-darkBg/60 px-3 py-1.5 rounded-lg border border-white/10 text-xs font-mono text-cyan-300">
-          <span>{timeStr || "16:55:00"}</span>
-        </div>
       </div>
     </header>
   );
-};
+}
