@@ -35,6 +35,71 @@ const RESOURCES: any[] = [
   { id: "res-ems-01", callsign: "AMB-301", resource_type: "AMBULANCE", department: "Ambulance & EMS", unit_name: "Medic 301", status: "AVAILABLE" },
 ];
 
+const WMO_CODES: Record<number, string> = {
+  0: "Clear Sky",
+  1: "Mainly Clear",
+  2: "Partly Cloudy",
+  3: "Overcast",
+  45: "Fog",
+  51: "Light Drizzle",
+  61: "Slight Rain",
+  63: "Moderate Rain",
+  65: "Heavy Rain",
+  80: "Rain Showers",
+  95: "Thunderstorm",
+};
+
+async function buildFastEnvironment(lat: number | null, lon: number | null, nowIso: string) {
+  const quakeRaw = await safeJsonFetch("https://earthquake.usgs.gov/earthquakes/feed/v1.0/summary/all_day.geojson");
+  const quakes = (quakeRaw?.features || []).slice(0, 6).map((f: any) => ({
+    id: f.id,
+    title: f.properties?.title || "Earthquake",
+    mag: f.properties?.mag,
+    latitude: f.geometry?.coordinates?.[1],
+    longitude: f.geometry?.coordinates?.[0],
+    distance_km:
+      lat !== null && lon !== null && f.geometry?.coordinates
+        ? haversineKm(lat, lon, f.geometry.coordinates[1], f.geometry.coordinates[0])
+        : undefined,
+  }));
+
+  if (lat === null || lon === null) {
+    return {
+      earthquakes: { status: quakeRaw ? "LIVE" : "UNAVAILABLE", fetched_at: nowIso, events: quakes },
+    };
+  }
+
+  const [weatherRaw, aqiRaw, traffic] = await Promise.all([
+    safeJsonFetch(`https://api.open-meteo.com/v1/forecast?latitude=${lat}&longitude=${lon}&current=temperature_2m,apparent_temperature,relative_humidity_2m,wind_speed_10m,wind_direction_10m,weather_code`),
+    safeJsonFetch(`https://air-quality-api.open-meteo.com/v1/air-quality?latitude=${lat}&longitude=${lon}&current=pm2_5,us_aqi`),
+    buildLiveTraffic(lat, lon, nowIso),
+  ]);
+  const wCur = weatherRaw?.current;
+  const aCur = aqiRaw?.current;
+  return {
+    weather: wCur
+      ? {
+          status: "LIVE",
+          fetched_at: nowIso,
+          temp_c: wCur.temperature_2m,
+          wind_speed_kmh: wCur.wind_speed_10m,
+          weather_condition: WMO_CODES[Number(wCur.weather_code)] || `WMO ${wCur.weather_code}`,
+        }
+      : { status: "UNAVAILABLE", fetched_at: nowIso },
+    air_quality: aCur
+      ? {
+          status: "LIVE",
+          fetched_at: nowIso,
+          aqi: aCur.us_aqi,
+          pm25: aCur.pm2_5,
+          category: aCur.us_aqi > 150 ? "Unhealthy" : aCur.us_aqi > 50 ? "Moderate" : "Good",
+        }
+      : { status: "UNAVAILABLE", fetched_at: nowIso },
+    earthquakes: { status: quakeRaw ? "LIVE" : "UNAVAILABLE", fetched_at: nowIso, events: quakes },
+    traffic,
+  };
+}
+
 function b64url(input: string | Buffer): string {
   return Buffer.from(input).toString("base64").replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 }
@@ -263,7 +328,7 @@ async function handleRequest(req: NextRequest, pathParts: string[]) {
         TRANSIT: [],
       },
       weather: wCur
-        ? { status: "LIVE", fetched_at: nowIso, temp_c: wCur.temperature_2m, wind_speed_kmh: wCur.wind_speed_10m, weather_condition: `Code ${wCur.weather_code}` }
+        ? { status: "LIVE", fetched_at: nowIso, temp_c: wCur.temperature_2m, wind_speed_kmh: wCur.wind_speed_10m, weather_condition: WMO_CODES[Number(wCur.weather_code)] || `WMO ${wCur.weather_code}` }
         : { status: "UNAVAILABLE", fetched_at: nowIso },
       air_quality: aCur
         ? { status: "LIVE", fetched_at: nowIso, aqi: aCur.us_aqi, pm25: aCur.pm2_5, category: aCur.us_aqi > 150 ? "Unhealthy" : aCur.us_aqi > 50 ? "Moderate" : "Good" }
@@ -364,8 +429,11 @@ async function handleRequest(req: NextRequest, pathParts: string[]) {
   if (route === "/city/state") {
     const lat = sp.get("lat") ? parseFloat(sp.get("lat")!) : null;
     const lon = sp.get("lon") ? parseFloat(sp.get("lon")!) : null;
-    if (lat === null || lon === null) return NextResponse.json({ location_status: "LOCATION_REQUIRED", timestamp: nowIso });
-    return NextResponse.json({ location_status: "ACTIVE", timestamp: nowIso, traffic: await buildLiveTraffic(lat, lon, nowIso) });
+    const envData = await buildFastEnvironment(lat, lon, nowIso);
+    if (lat === null || lon === null) {
+      return NextResponse.json({ location_status: "LOCATION_REQUIRED", timestamp: nowIso, ...envData });
+    }
+    return NextResponse.json({ location_status: "ACTIVE", timestamp: nowIso, ...envData });
   }
 
   if (route === "/alerts") {

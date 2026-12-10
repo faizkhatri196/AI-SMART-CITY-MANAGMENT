@@ -19,6 +19,8 @@ export function StatusBadge({
     DELAYED: "bg-amber-500/15 text-amber-300 border-amber-500/30",
     STALE: "bg-amber-500/15 text-amber-300 border-amber-500/30",
     SIMULATED: "bg-purple-500/15 text-purple-300 border-purple-500/30",
+    LOADING: "bg-cyan-500/15 text-cyan-300 border-cyan-500/30",
+    LOCATION_REQUIRED: "bg-slate-800/80 text-slate-300 border-slate-700",
     UNAVAILABLE: "bg-rose-500/15 text-rose-400 border-rose-500/30",
   };
   const cls = styles[norm] || styles.UNAVAILABLE;

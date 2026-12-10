@@ -22,6 +22,7 @@ import {
   createCityWebSocket,
   fetchActiveIncidents,
   fetchBuildings,
+  fetchCityState,
   fetchDemoOverview,
   fetchPublicAlerts,
   fetchRadiusIntel,
@@ -61,6 +62,7 @@ const ALL_17_LAYERS = [
 export default function CommandCenterPage() {
   const { location, requestBrowserGPS, isOperator } = useAuth();
   const [intel, setIntel] = useState<any>(null);
+  const [fastTelemetry, setFastTelemetry] = useState<any>(null);
   const [roadsGeoJson, setRoadsGeoJson] = useState<any>(null);
   const [buildingsGeoJson, setBuildingsGeoJson] = useState<any>(null);
   const [incidents, setIncidents] = useState<any[]>([]);
@@ -108,12 +110,21 @@ export default function CommandCenterPage() {
     if (location.status === "PERMISSION_REQUIRED" && location.lat === null) {
       requestBrowserGPS();
     }
+    fetchCityState().then((d) => setFastTelemetry(d)).catch(() => {});
   }, []);
 
   const loadGeospatialContext = async (lat: number, lon: number, r: number) => {
     setLoading(true);
     setError(null);
     const cacheKey = `radius:${lat.toFixed(2)}:${lon.toFixed(2)}:${r}`;
+    // Fetch fast telemetry immediately (Open-Meteo, AQI, USGS, TomTom) without waiting for Overpass
+    fetchCityState(lat, lon)
+      .then((cs) => {
+        setFastTelemetry(cs);
+        if (cs?.gdacs_alerts) setGdacsAlerts(cs.gdacs_alerts);
+      })
+      .catch(() => {});
+
     try {
       const [intelData, roadsData, buildingsData, alertsData] = await Promise.all([
         fetchRadiusIntel(lat, lon, r, "ALL"),
@@ -273,10 +284,11 @@ export default function CommandCenterPage() {
     }
   };
 
-  const weather = intel?.weather;
-  const aqi = intel?.air_quality;
-  const quakes = intel?.earthquakes;
-  const traffic = intel?.traffic;
+  const weather = intel?.weather?.status === "LIVE" ? intel.weather : (fastTelemetry?.weather || intel?.weather);
+  const aqi = intel?.air_quality?.status === "LIVE" ? intel.air_quality : (fastTelemetry?.air_quality || intel?.air_quality);
+  const quakes = intel?.earthquakes?.status === "LIVE" ? intel.earthquakes : (fastTelemetry?.earthquakes || intel?.earthquakes);
+  const traffic = intel?.traffic?.status === "LIVE" ? intel.traffic : (fastTelemetry?.traffic || intel?.traffic);
+  const pendingFallback = loading ? "LOADING" : location.lat === null ? "LOCATION_REQUIRED" : "UNAVAILABLE";
   const categories: Record<string, MapPOI[]> = intel?.categories || {};
   const activeList = categories[selectedCat] || [];
 
@@ -638,7 +650,7 @@ export default function CommandCenterPage() {
                     <span className="text-[11px] text-slate-400 flex items-center gap-1">
                       <CloudSun className="w-3.5 h-3.5 text-cyan-400" /> Open-Meteo
                     </span>
-                    <StatusBadge status={weather?.status || "UNAVAILABLE"} timestamp={weather?.fetched_at} />
+                    <StatusBadge status={weather?.status || pendingFallback} timestamp={weather?.fetched_at} />
                   </div>
                   {weather?.temp_c !== undefined && (
                     <div className="text-sm font-semibold text-white">
@@ -654,7 +666,7 @@ export default function CommandCenterPage() {
                     <span className="text-[11px] text-slate-400 flex items-center gap-1">
                       <Wind className="w-3.5 h-3.5 text-emerald-400" /> Air Quality
                     </span>
-                    <StatusBadge status={aqi?.status || "UNAVAILABLE"} timestamp={aqi?.fetched_at} />
+                    <StatusBadge status={aqi?.status || pendingFallback} timestamp={aqi?.fetched_at} />
                   </div>
                   {aqi?.aqi !== undefined && (
                     <div className="text-xs text-slate-200">
@@ -670,7 +682,7 @@ export default function CommandCenterPage() {
                     <span className="text-[11px] text-slate-400 flex items-center gap-1">
                       <Navigation className="w-3.5 h-3.5 text-purple-400" /> Traffic Flow
                     </span>
-                    <StatusBadge status={traffic?.status || "UNAVAILABLE"} timestamp={traffic?.fetched_at} />
+                    <StatusBadge status={traffic?.status || pendingFallback} timestamp={traffic?.fetched_at} />
                   </div>
                   <div className="text-[11px] text-slate-300 space-y-0.5">
                     {traffic?.status === "LIVE" ? (
@@ -695,7 +707,7 @@ export default function CommandCenterPage() {
                     <span className="text-[11px] text-slate-400 flex items-center gap-1">
                       <ShieldAlert className="w-3.5 h-3.5 text-amber-400" /> USGS Seismic
                     </span>
-                    <StatusBadge status={quakes?.status || "UNAVAILABLE"} timestamp={quakes?.fetched_at} />
+                    <StatusBadge status={quakes?.status || pendingFallback} timestamp={quakes?.fetched_at} />
                   </div>
                   {(quakes?.events || []).slice(0, 2).map((q: any, i: number) => (
                     <div key={i} className="text-[11px] text-slate-300 truncate">
