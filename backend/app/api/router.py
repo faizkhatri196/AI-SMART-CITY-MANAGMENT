@@ -1,5 +1,8 @@
+import httpx
 from typing import Any, Dict, List, Optional
-from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+
+from app.config import settings
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 from sqlalchemy.orm import Session
@@ -16,8 +19,10 @@ from app.core.auth import (
 from app.core.security import human_approval_manager
 from app.db.database import get_db
 from app.db.models import CityAlert, User
+from app.services.api_registry_service import api_registry_service
 from app.services.copilot_service import copilot_service
 from app.services.disaster_simulator import disaster_simulator
+from app.seed_demo import get_demo_summary, seed_demo_data
 from app.services.emergency_service import (
     LIFECYCLE_STATUSES,
     VALID_CATEGORIES,
@@ -131,6 +136,37 @@ async def get_city_state(
     lon: Optional[float] = Query(default=None, ge=-180, le=180),
 ):
     return await live_data_service.get_city_state(lat, lon)
+
+
+@router.get("/traffic/live")
+async def get_live_traffic(
+    lat: float = Query(..., ge=-90, le=90),
+    lon: float = Query(..., ge=-180, le=180),
+):
+    return await live_data_service.fetch_live_traffic_flow(lat, lon)
+
+
+@router.get("/traffic/tile/{z}/{x}/{y}.png")
+async def proxy_tomtom_traffic_tile(z: int, x: int, y: int):
+    """Server-side TomTom traffic flow raster tile proxy so TOMTOM_API_KEY stays off the browser."""
+    if not settings.TOMTOM_API_KEY or z < 0 or z > 22:
+        return Response(status_code=204)
+    tile_url = (
+        f"https://api.tomtom.com/traffic/map/4/tile/flow/relative0/{z}/{x}/{y}.png"
+        f"?tileSize=256&key={settings.TOMTOM_API_KEY}"
+    )
+    try:
+        async with httpx.AsyncClient(timeout=8.0) as client:
+            resp = await client.get(tile_url)
+            if resp.status_code == 200 and resp.content:
+                return Response(
+                    content=resp.content,
+                    media_type="image/png",
+                    headers={"Cache-Control": "public, max-age=120"},
+                )
+    except Exception:
+        pass
+    return Response(status_code=204)
 
 
 @router.get("/alerts")
@@ -403,3 +439,34 @@ async def process_approval(
 @router.get("/telemetry/ai-gateway")
 async def get_ai_gateway_telemetry(current_user: User = Depends(require_roles(OPERATOR_ROLES))):
     return ai_gateway.get_telemetry()
+
+
+@router.get("/admin/data-sources")
+async def get_admin_data_sources(current_user: User = Depends(require_roles(OPERATOR_ROLES))):
+    return {"providers": api_registry_service.get_registry()}
+
+
+@router.post("/admin/data-sources/health-check")
+async def check_admin_data_sources(current_user: User = Depends(require_roles(OPERATOR_ROLES))):
+    providers = await api_registry_service.run_health_checks()
+    return {"providers": providers}
+
+
+@router.get("/demo/overview")
+async def get_demo_mode_overview(
+    limit: int = Query(default=25, ge=5, le=100),
+    current_user: User = Depends(get_current_user),
+):
+    return get_demo_summary(limit_citizens=limit)
+
+
+@router.post("/demo/seed")
+async def trigger_demo_seed(
+    count: int = Query(default=1000, ge=10, le=2000),
+    current_user: User = Depends(require_roles(OPERATOR_ROLES)),
+):
+    if count != 1000:
+        # allow test flexibility while defaulting to 1000
+        pass
+    summary = seed_demo_data(citizen_count=count, export_files=True)
+    return {"label": "DEMO DATA — SYNTHETIC", "summary": summary}

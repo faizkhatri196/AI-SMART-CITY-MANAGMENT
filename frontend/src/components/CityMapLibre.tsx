@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Map, Marker, NavigationControl, Popup, ScaleControl, setWorkerUrl } from "maplibre-gl";
 import { AlertTriangle, Box, Compass, Layers, Maximize2, Minimize2, Satellite } from "lucide-react";
+import { getTrafficTileTemplateUrl } from "@/lib/api";
 
 export interface MapPOI {
   id: string;
@@ -45,12 +46,16 @@ interface CityMapLibreProps {
   incidents?: MapIncident[];
   earthquakes?: MapQuake[];
   roadsGeoJson?: any;
+  trafficFlowGeoJson?: any;
+  trafficIncidents?: any[];
+  enableTrafficTiles?: boolean;
   routeGeoJson?: any;
   activeLayers?: Record<string, boolean>;
   initial3D?: boolean;
   heightClass?: string;
   onMapClick?: (lat: number, lon: number) => void;
   onSelectIncident?: (inc: MapIncident) => void;
+  onSelectPoi?: (poi: MapPOI) => void;
 }
 
 const CATEGORY_COLORS: Record<string, string> = {
@@ -144,12 +149,16 @@ export function CityMapLibre({
   incidents = [],
   earthquakes = [],
   roadsGeoJson = null,
+  trafficFlowGeoJson = null,
+  trafficIncidents = [],
+  enableTrafficTiles = true,
   routeGeoJson = null,
   activeLayers = {},
   initial3D = false,
   heightClass = "h-[520px]",
   onMapClick,
   onSelectIncident,
+  onSelectPoi,
 }: CityMapLibreProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const mapRef = useRef<Map | null>(null);
@@ -272,6 +281,7 @@ export function CityMapLibre({
         el.style.backgroundColor = color;
         el.style.border = "2px solid #080c14";
         el.style.cursor = "pointer";
+        el.addEventListener("click", () => onSelectPoi?.({ ...p, category: cat }));
 
         const popupHtml = `
           <div style="font-size:12px;line-height:1.4">
@@ -344,7 +354,35 @@ export function CityMapLibre({
         markersRef.current.push(marker);
       });
     }
-  }, [lat, lon, pois, incidents, earthquakes, activeLayers]);
+
+    if (activeLayers.TRAFFIC !== false && Array.isArray(trafficIncidents)) {
+      trafficIncidents.forEach((ti) => {
+        if (typeof ti.latitude !== "number" || typeof ti.longitude !== "number") return;
+        const el = document.createElement("div");
+        el.style.width = "14px";
+        el.style.height = "14px";
+        el.style.borderRadius = "3px";
+        el.style.transform = "rotate(45deg)";
+        el.style.backgroundColor = (ti.delay_sec || 0) > 120 ? "#ef4444" : "#f59e0b";
+        el.style.border = "2px solid #ffffff";
+        el.style.cursor = "pointer";
+
+        const popupHtml = `
+          <div style="font-size:12px;line-height:1.4">
+            <div style="font-weight:700;color:#f59e0b">TomTom Traffic Incident</div>
+            <div style="font-weight:600">${ti.description || "Congestion / Delay"}</div>
+            ${ti.from_road ? `<div style="color:#cbd5e1;font-size:11px">${ti.from_road}${ti.to_road ? ` → ${ti.to_road}` : ""}</div>` : ""}
+            ${ti.delay_sec ? `<div style="color:#ef4444;font-size:11px">Delay: +${Math.round(ti.delay_sec / 60)} min</div>` : ""}
+          </div>
+        `;
+        const marker = new Marker({ element: el })
+          .setLngLat([ti.longitude, ti.latitude])
+          .setPopup(new Popup({ offset: 12 }).setHTML(popupHtml))
+          .addTo(map);
+        markersRef.current.push(marker);
+      });
+    }
+  }, [lat, lon, pois, incidents, earthquakes, trafficIncidents, activeLayers]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -405,6 +443,39 @@ export function CityMapLibre({
       }
     }
 
+    if (map.getLayer("cityverse-tomtom-flow-layer")) map.removeLayer("cityverse-tomtom-flow-layer");
+    if (map.getSource("cityverse-tomtom-flow-source")) map.removeSource("cityverse-tomtom-flow-source");
+    if (trafficFlowGeoJson && activeLayers.TRAFFIC !== false) {
+      map.addSource("cityverse-tomtom-flow-source", { type: "geojson", data: trafficFlowGeoJson });
+      map.addLayer({
+        id: "cityverse-tomtom-flow-layer",
+        type: "line",
+        source: "cityverse-tomtom-flow-source",
+        paint: {
+          "line-color": ["coalesce", ["get", "color"], "#22c55e"],
+          "line-width": 6,
+          "line-opacity": 0.9,
+        },
+      });
+    }
+
+    if (map.getLayer("cityverse-tomtom-tiles-layer")) map.removeLayer("cityverse-tomtom-tiles-layer");
+    if (map.getSource("cityverse-tomtom-tiles-source")) map.removeSource("cityverse-tomtom-tiles-source");
+    if (activeLayers.TRAFFIC !== false && enableTrafficTiles !== false) {
+      map.addSource("cityverse-tomtom-tiles-source", {
+        type: "raster",
+        tiles: [getTrafficTileTemplateUrl()],
+        tileSize: 256,
+        maxzoom: 20,
+      });
+      map.addLayer({
+        id: "cityverse-tomtom-tiles-layer",
+        type: "raster",
+        source: "cityverse-tomtom-tiles-source",
+        paint: { "raster-opacity": 0.85 },
+      });
+    }
+
     if (map.getLayer("cityverse-route-layer")) map.removeLayer("cityverse-route-layer");
     if (map.getSource("cityverse-route-source")) map.removeSource("cityverse-route-source");
     if (routeGeoJson) {
@@ -419,7 +490,7 @@ export function CityMapLibre({
         paint: { "line-color": "#22d3ee", "line-width": 4.5, "line-opacity": 0.92 },
       });
     }
-  }, [roadsGeoJson, routeGeoJson, incidents, activeLayers.ROADS, activeLayers.INCIDENTS, styleLoaded]);
+  }, [roadsGeoJson, trafficFlowGeoJson, enableTrafficTiles, routeGeoJson, incidents, activeLayers.ROADS, activeLayers.TRAFFIC, activeLayers.INCIDENTS, styleLoaded]);
 
   return (
     <div

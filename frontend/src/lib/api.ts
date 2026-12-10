@@ -152,6 +152,11 @@ export const fetchCityState = (lat?: number, lon?: number) => {
   return apiFetch(`/city/state${qs}`);
 };
 
+export const fetchLiveTraffic = (lat: number, lon: number) =>
+  apiFetch(`/traffic/live?lat=${lat}&lon=${lon}`);
+
+export const getTrafficTileTemplateUrl = () => `${API_BASE}/traffic/tile/{z}/{x}/{y}.png`;
+
 export const fetchPublicAlerts = (lat?: number, lon?: number) => {
   const qs = lat !== undefined && lon !== undefined ? `?lat=${lat}&lon=${lon}` : "";
   return apiFetch(`/alerts${qs}`);
@@ -219,6 +224,10 @@ export const processHumanApproval = (req_id: string, approved: boolean, comment 
     body: JSON.stringify({ req_id, approved, comment }),
   });
 export const fetchAIGatewayTelemetry = () => apiFetch("/telemetry/ai-gateway");
+export const fetchAdminDataSources = () => apiFetch("/admin/data-sources");
+export const runAdminHealthChecks = () => apiFetch("/admin/data-sources/health-check", { method: "POST" });
+export const fetchDemoOverview = (limit = 25) => apiFetch(`/demo/overview?limit=${limit}`);
+export const triggerDemoSeed = (count = 1000) => apiFetch(`/demo/seed?count=${count}`, { method: "POST" });
 
 export function createCityWebSocket(onMessage: (event: any) => void): WebSocket | null {
   const token = getStoredAccessToken();

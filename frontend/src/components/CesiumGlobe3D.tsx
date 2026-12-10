@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import { Compass, Flame, Globe2, Maximize2, Minimize2, Satellite } from "lucide-react";
 import type { MapIncident, MapPOI, MapQuake } from "./CityMapLibre";
+import { getTrafficTileTemplateUrl } from "@/lib/api";
 
 declare global {
   interface Window {
@@ -18,14 +19,42 @@ interface CesiumGlobe3DProps {
   incidents?: MapIncident[];
   earthquakes?: MapQuake[];
   buildingsGeoJson?: any;
+  roadsGeoJson?: any;
   routeGeoJson?: any;
   activeLayers?: Record<string, boolean>;
+  selectedEntity?: {
+    id?: string;
+    name: string;
+    category: string;
+    latitude: number;
+    longitude: number;
+    height_m?: number | null;
+  } | null;
+  ambulanceAnimation?: {
+    active: boolean;
+    status: string;
+    coordinates: [number, number][];
+    progress: number;
+    hospitalName: string;
+  } | null;
+  hazardMode?: "FIRE" | "FLOOD" | "EARTHQUAKE" | "ACCIDENT" | "COLLAPSE" | "MEDICAL" | null;
+  orbitBuilding?: boolean;
   fireSimulation?: {
     lat: number;
     lon: number;
     label: string;
     radiusMeters?: number;
   } | null;
+  onSelectBuilding?: (b: {
+    id?: string;
+    name: string;
+    category: string;
+    latitude: number;
+    longitude: number;
+    address?: string;
+    height_m?: number | null;
+    height_source?: string | null;
+  }) => void;
   heightClass?: string;
 }
 
@@ -88,9 +117,15 @@ export function CesiumGlobe3D({
   incidents = [],
   earthquakes = [],
   buildingsGeoJson = null,
+  roadsGeoJson = null,
   routeGeoJson = null,
   activeLayers = {},
+  selectedEntity = null,
+  ambulanceAnimation = null,
+  hazardMode = null,
+  orbitBuilding = false,
   fireSimulation = null,
+  onSelectBuilding,
   heightClass = "h-full w-full",
 }: CesiumGlobe3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -139,6 +174,16 @@ export function CesiumGlobe3D({
 
         viewer.scene.globe.enableLighting = false;
         viewer.scene.backgroundColor = Cesium.Color.fromCssColorString("#080c14");
+
+        if (activeLayers?.TRAFFIC !== false) {
+          viewer.imageryLayers.addImageryProvider(
+            new Cesium.UrlTemplateImageryProvider({
+              url: getTrafficTileTemplateUrl(),
+              maximumLevel: 20,
+              credit: "TomTom Live Traffic Flow",
+            })
+          );
+        }
 
         if (ionToken) {
           try {
@@ -206,15 +251,24 @@ export function CesiumGlobe3D({
         })
       );
     }
-  }, [basemap, status]);
+    if (activeLayers?.TRAFFIC !== false) {
+      viewer.imageryLayers.addImageryProvider(
+        new Cesium.UrlTemplateImageryProvider({
+          url: getTrafficTileTemplateUrl(),
+          maximumLevel: 20,
+          credit: "TomTom Live Traffic Flow",
+        })
+      );
+    }
+  }, [basemap, activeLayers?.TRAFFIC, status]);
 
   useEffect(() => {
     const viewer = viewerRef.current;
     const Cesium = window.Cesium;
     if (!viewer || !Cesium || status !== "READY") return;
 
-    const targetLat = fireSimulation?.lat ?? lat;
-    const targetLon = fireSimulation?.lon ?? lon;
+    const targetLat = selectedEntity?.latitude ?? fireSimulation?.lat ?? lat;
+    const targetLon = selectedEntity?.longitude ?? fireSimulation?.lon ?? lon;
 
     if (targetLat === null || targetLon === null) {
       viewer.camera.flyTo({
@@ -224,20 +278,32 @@ export function CesiumGlobe3D({
       return;
     }
 
+    const isFocused = Boolean(selectedEntity || fireSimulation);
+    const flyHeight = selectedEntity ? 520 : fireSimulation ? 950 : 3600;
+    const flyPitch = selectedEntity ? -35 : fireSimulation ? -38 : -60;
     viewer.camera.flyTo({
-      destination: Cesium.Cartesian3.fromDegrees(
-        targetLon,
-        targetLat,
-        fireSimulation ? 1250 : 3800
-      ),
+      destination: Cesium.Cartesian3.fromDegrees(targetLon, targetLat, flyHeight),
       orientation: {
-        heading: Cesium.Math.toRadians(fireSimulation ? 25 : 0),
-        pitch: Cesium.Math.toRadians(fireSimulation ? -40 : -62),
+        heading: Cesium.Math.toRadians(isFocused ? 28 : 0),
+        pitch: Cesium.Math.toRadians(flyPitch),
         roll: 0,
       },
       duration: 1.2,
     });
-  }, [lat, lon, fireSimulation?.lat, fireSimulation?.lon, status]);
+  }, [lat, lon, selectedEntity?.latitude, selectedEntity?.longitude, fireSimulation?.lat, fireSimulation?.lon, status]);
+
+  useEffect(() => {
+    const viewer = viewerRef.current;
+    if (!viewer || status !== "READY" || !orbitBuilding) return;
+    const timer = setInterval(() => {
+      try {
+        viewer.camera.rotateRight(0.008);
+      } catch {
+        // ignore
+      }
+    }, 35);
+    return () => clearInterval(timer);
+  }, [orbitBuilding, status]);
 
   useEffect(() => {
     const viewer = viewerRef.current;
@@ -245,6 +311,25 @@ export function CesiumGlobe3D({
     if (!viewer || !Cesium || status !== "READY") return;
 
     viewer.entities.removeAll();
+
+    // Find closest building polygon to selectedEntity or fireSimulation
+    const focusLat = fireSimulation?.lat ?? selectedEntity?.latitude ?? null;
+    const focusLon = fireSimulation?.lon ?? selectedEntity?.longitude ?? null;
+    let closestIdx = -1;
+    if (focusLat !== null && focusLon !== null && buildingsGeoJson && Array.isArray(buildingsGeoJson.features)) {
+      let bestDist = 1e9;
+      buildingsGeoJson.features.slice(0, 120).forEach((feat: any, idx: number) => {
+        const ring = feat?.geometry?.coordinates?.[0];
+        if (!Array.isArray(ring) || ring.length < 3) return;
+        const avgLon = ring.reduce((s: number, c: [number, number]) => s + c[0], 0) / ring.length;
+        const avgLat = ring.reduce((s: number, c: [number, number]) => s + c[1], 0) / ring.length;
+        const d = (avgLat - focusLat) ** 2 + (avgLon - focusLon) ** 2;
+        if (d < bestDist) {
+          bestDist = d;
+          closestIdx = idx;
+        }
+      });
+    }
 
     // Extrude real OSM Building Footprints when available
     if (buildingsGeoJson && Array.isArray(buildingsGeoJson.features)) {
@@ -255,7 +340,8 @@ export function CesiumGlobe3D({
         ring.forEach(([lo, la]: [number, number]) => flat.push(lo, la));
         const props = feat.properties || {};
         const heightM = Number(props.height_m || 10);
-        const isTargetBuilding = Boolean(fireSimulation && idx === 0);
+        const isFireTarget = Boolean(fireSimulation && idx === closestIdx);
+        const isSelectedTarget = Boolean(!fireSimulation && selectedEntity && idx === closestIdx);
 
         viewer.entities.add({
           name: props.name || "Building",
@@ -264,11 +350,56 @@ export function CesiumGlobe3D({
             hierarchy: Cesium.Cartesian3.fromDegreesArray(flat),
             height: 0,
             extrudedHeight: heightM,
-            material: isTargetBuilding
-              ? Cesium.Color.ORANGERED.withAlpha(0.75)
-              : Cesium.Color.fromCssColorString("#1e293b").withAlpha(0.82),
+            material: isFireTarget
+              ? Cesium.Color.ORANGERED.withAlpha(0.84)
+              : isSelectedTarget
+                ? Cesium.Color.fromCssColorString("#10b981").withAlpha(0.84)
+                : Cesium.Color.fromCssColorString("#1e293b").withAlpha(0.82),
             outline: true,
-            outlineColor: isTargetBuilding ? Cesium.Color.ORANGE : Cesium.Color.fromCssColorString("#38bdf8").withAlpha(0.35),
+            outlineColor: isFireTarget
+              ? Cesium.Color.ORANGE
+              : isSelectedTarget
+                ? Cesium.Color.fromCssColorString("#34d399")
+                : Cesium.Color.fromCssColorString("#38bdf8").withAlpha(0.35),
+          },
+        });
+      });
+    }
+
+    // Selected Entity Highlight Beacon
+    if (selectedEntity) {
+      viewer.entities.add({
+        name: selectedEntity.name,
+        position: Cesium.Cartesian3.fromDegrees(selectedEntity.longitude, selectedEntity.latitude, 42),
+        point: {
+          pixelSize: 14,
+          color: Cesium.Color.fromCssColorString("#10b981"),
+          outlineColor: Cesium.Color.WHITE,
+          outlineWidth: 2,
+        },
+        ellipse: {
+          semiMinorAxis: 85,
+          semiMajorAxis: 85,
+          material: Cesium.Color.fromCssColorString("#10b981").withAlpha(0.18),
+          outline: true,
+          outlineColor: Cesium.Color.fromCssColorString("#34d399"),
+        },
+      });
+    }
+
+    // Roads GeoJSON overlay in 3D
+    if (roadsGeoJson && Array.isArray(roadsGeoJson.features) && activeLayers.ROADS !== false) {
+      roadsGeoJson.features.slice(0, 140).forEach((feat: any) => {
+        const coords = feat?.geometry?.coordinates;
+        if (!Array.isArray(coords) || coords.length < 2) return;
+        const flat: number[] = [];
+        coords.forEach(([lo, la]: [number, number]) => flat.push(lo, la));
+        viewer.entities.add({
+          polyline: {
+            positions: Cesium.Cartesian3.fromDegreesArray(flat),
+            width: 2.5,
+            material: Cesium.Color.fromCssColorString("#06b6d4").withAlpha(0.55),
+            clampToGround: true,
           },
         });
       });
@@ -414,10 +545,95 @@ export function CesiumGlobe3D({
       }
     }
 
+    // Hazard-specific 3D Visualizations (Explicitly labelled SIMULATION / ILLUSTRATIVE)
+    const hLat = selectedEntity?.latitude ?? fireSimulation?.lat ?? lat;
+    const hLon = selectedEntity?.longitude ?? fireSimulation?.lon ?? lon;
+    if (hazardMode && hLat !== null && hLon !== null) {
+      if (hazardMode === "FLOOD") {
+        viewer.entities.add({
+          name: "SIMULATED FLOOD DEPTH ZONE (+2.5m)",
+          position: Cesium.Cartesian3.fromDegrees(hLon, hLat, 0),
+          ellipse: {
+            semiMinorAxis: 450,
+            semiMajorAxis: 450,
+            height: 0,
+            extrudedHeight: 2.5,
+            material: Cesium.Color.fromCssColorString("#0284c7").withAlpha(0.42),
+            outline: true,
+            outlineColor: Cesium.Color.CYAN,
+          },
+        });
+      } else if (hazardMode === "EARTHQUAKE") {
+        [180, 360, 560].forEach((rM, i) => {
+          viewer.entities.add({
+            name: `ILLUSTRATIVE SEISMIC WAVE RING ${i + 1}`,
+            position: Cesium.Cartesian3.fromDegrees(hLon, hLat, 8),
+            ellipse: {
+              semiMinorAxis: rM,
+              semiMajorAxis: rM,
+              material: Cesium.Color.AMBER.withAlpha(0.14 - i * 0.03),
+              outline: true,
+              outlineColor: Cesium.Color.ORANGE,
+            },
+          });
+        });
+      } else if (hazardMode === "ACCIDENT" || hazardMode === "COLLAPSE") {
+        viewer.entities.add({
+          name: `SIMULATED ${hazardMode} PERIMETER`,
+          position: Cesium.Cartesian3.fromDegrees(hLon, hLat, 10),
+          ellipse: {
+            semiMinorAxis: 220,
+            semiMajorAxis: 220,
+            material: Cesium.Color.CRIMSON.withAlpha(0.28),
+            outline: true,
+            outlineColor: Cesium.Color.RED,
+          },
+        });
+      }
+    }
+
+    // Animated Simulated Ambulance along OSRM Route to Hospital
+    if (ambulanceAnimation && ambulanceAnimation.active && ambulanceAnimation.coordinates.length >= 2) {
+      const coords = ambulanceAnimation.coordinates;
+      const flatAmb: number[] = [];
+      coords.forEach(([lo, la]) => flatAmb.push(lo, la));
+      viewer.entities.add({
+        name: `SIMULATED AMBULANCE ROUTE → ${ambulanceAnimation.hospitalName}`,
+        polyline: {
+          positions: Cesium.Cartesian3.fromDegreesArray(flatAmb),
+          width: 6,
+          material: Cesium.Color.fromCssColorString("#10b981"),
+          clampToGround: true,
+        },
+      });
+      const idxFloat = Math.max(0, Math.min(coords.length - 1, ambulanceAnimation.progress * (coords.length - 1)));
+      const i0 = Math.floor(idxFloat);
+      const i1 = Math.min(coords.length - 1, i0 + 1);
+      const frac = idxFloat - i0;
+      const curLon = coords[i0][0] + (coords[i1][0] - coords[i0][0]) * frac;
+      const curLat = coords[i0][1] + (coords[i1][1] - coords[i0][1]) * frac;
+
+      viewer.entities.add({
+        name: `SIMULATED EMS UNIT (${ambulanceAnimation.status})`,
+        description: `<p><strong>SIMULATED VEHICLE MOVEMENT</strong> along verified OSRM route to ${ambulanceAnimation.hospitalName}.</p>`,
+        position: Cesium.Cartesian3.fromDegrees(curLon, curLat, 18),
+        ellipsoid: {
+          radii: new Cesium.Cartesian3(14, 14, 10),
+          material: Cesium.Color.WHITE,
+        },
+        point: {
+          pixelSize: 16,
+          color: Cesium.Color.fromCssColorString("#ef4444"),
+          outlineColor: Cesium.Color.WHITE,
+          outlineWidth: 3,
+        },
+      });
+    }
+
     return () => {
       if (smokeTimer) clearInterval(smokeTimer);
     };
-  }, [lat, lon, pois, incidents, earthquakes, buildingsGeoJson, routeGeoJson, activeLayers, fireSimulation, spreadStepIdx, status]);
+  }, [lat, lon, pois, incidents, earthquakes, buildingsGeoJson, roadsGeoJson, routeGeoJson, activeLayers, selectedEntity, ambulanceAnimation, hazardMode, fireSimulation, spreadStepIdx, status]);
 
   const flyPreset = (heightMeters: number, pitchDeg: number) => {
     const viewer = viewerRef.current;

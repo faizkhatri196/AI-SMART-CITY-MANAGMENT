@@ -22,6 +22,7 @@ import {
   createCityWebSocket,
   fetchActiveIncidents,
   fetchBuildings,
+  fetchDemoOverview,
   fetchPublicAlerts,
   fetchRadiusIntel,
   fetchRoadNetwork,
@@ -32,6 +33,11 @@ import { LocationSelectorBar } from "@/components/LocationSelectorBar";
 import { CityMapLibre, MapPOI } from "@/components/CityMapLibre";
 import { CesiumGlobe3D } from "@/components/CesiumGlobe3D";
 import { StatusBadge } from "@/components/StatusBadge";
+import {
+  AmbulancePhase,
+  BuildingIntelligencePanel,
+  SelectedBuildingTarget,
+} from "@/components/BuildingIntelligencePanel";
 
 const ALL_17_LAYERS = [
   { key: "SATELLITE", label: "Satellite" },
@@ -69,6 +75,15 @@ export default function CommandCenterPage() {
   const [mobileSheet, setMobileSheet] = useState<"none" | "layers" | "telemetry">("none");
   const [engineMode, setEngineMode] = useState<"MAPLIBRE" | "CESIUM">("MAPLIBRE");
   const [fireSimActive, setFireSimActive] = useState(false);
+  const [selectedTarget, setSelectedTarget] = useState<SelectedBuildingTarget | null>(null);
+  const [orbitBuilding, setOrbitBuilding] = useState(false);
+  const [hazardMode, setHazardMode] = useState<"FIRE" | "FLOOD" | "EARTHQUAKE" | "ACCIDENT" | "COLLAPSE" | "MEDICAL" | null>(null);
+  const [ambulancePhase, setAmbulancePhase] = useState<AmbulancePhase>("IDLE");
+  const [ambulanceProgress, setAmbulanceProgress] = useState(0);
+  const [ambulanceCoords, setAmbulanceCoords] = useState<[number, number][]>([]);
+  const [ambulanceRouteMeta, setAmbulanceRouteMeta] = useState<{ distance_km?: number; duration_min?: number; origin?: string } | null>(null);
+  const [demoMode, setDemoMode] = useState(false);
+  const [demoData, setDemoData] = useState<any>(null);
 
   const [activeLayers, setActiveLayers] = useState<Record<string, boolean>>({
     SATELLITE: false,
@@ -159,6 +174,105 @@ export default function CommandCenterPage() {
     }
   };
 
+  const handleInspectTarget = async (poi: MapPOI) => {
+    setHazardMode(null);
+    setFireSimActive(false);
+    setAmbulancePhase("IDLE");
+    setSelectedTarget({
+      id: poi.id,
+      name: poi.name,
+      category: poi.category || selectedCat,
+      latitude: poi.latitude,
+      longitude: poi.longitude,
+      phone: poi.phone,
+      opening_hours: poi.opening_hours,
+      source: poi.source || "OpenStreetMap Overpass",
+    });
+    try {
+      const [bldRes, rdRes] = await Promise.all([
+        fetchBuildings(poi.latitude, poi.longitude, 320),
+        fetchRoadNetwork(poi.latitude, poi.longitude, 1.5),
+      ]);
+      if (bldRes?.geojson) {
+        setBuildingsGeoJson(bldRes.geojson);
+        const feat = (bldRes.geojson.features || [])[0];
+        if (feat?.properties) {
+          setSelectedTarget((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  height_m: feat.properties.height_m || null,
+                  height_source: feat.properties.height_source || null,
+                  address: feat.properties.address || prev.address,
+                }
+              : prev
+          );
+        }
+      }
+      if (rdRes?.geojson) setRoadsGeoJson(rdRes.geojson);
+    } catch {
+      // keep map functional even if building footprint lookup fails
+    }
+  };
+
+  useEffect(() => {
+    if (ambulancePhase === "IDLE" || ambulancePhase === "COMPLETED") return;
+    const timer = setInterval(() => {
+      setAmbulanceProgress((p) => {
+        const next = p + 0.04;
+        if (next >= 1.0) {
+          setAmbulancePhase("COMPLETED");
+          return 1.0;
+        }
+        if (next > 0.88) setAmbulancePhase("AT_HOSPITAL");
+        else if (next > 0.65) setAmbulancePhase("ARRIVING");
+        else if (next > 0.15) setAmbulancePhase("EN_ROUTE");
+        return next;
+      });
+    }, 350);
+    return () => clearInterval(timer);
+  }, [ambulancePhase]);
+
+  const handleSimulateAmbulance = async () => {
+    if (!selectedTarget) return;
+    const startLat = selectedTarget.latitude + 0.011;
+    const startLon = selectedTarget.longitude - 0.011;
+    setEngineMode("CESIUM");
+    setAmbulanceProgress(0);
+    setAmbulancePhase("DISPATCHED");
+    try {
+      const r = await fetchRoute(startLat, startLon, selectedTarget.latitude, selectedTarget.longitude, "driving");
+      const coords = r?.primary_route?.geometry?.coordinates || [
+        [startLon, startLat],
+        [selectedTarget.longitude, selectedTarget.latitude],
+      ];
+      setAmbulanceCoords(coords);
+      setAmbulanceRouteMeta({
+        distance_km: r?.primary_route?.distance_km ?? 1.6,
+        duration_min: r?.primary_route?.duration_min ?? 4.2,
+        origin: "Simulated Dispatch Point",
+      });
+    } catch {
+      setAmbulanceCoords([
+        [startLon, startLat],
+        [selectedTarget.longitude, selectedTarget.latitude],
+      ]);
+    }
+  };
+
+  const handleToggleDemoMode = async () => {
+    const next = !demoMode;
+    setDemoMode(next);
+    if (next && !demoData) {
+      try {
+        const res = await fetchDemoOverview(15);
+        setDemoData(res);
+      } catch {
+        // ignore
+      }
+    }
+  };
+
   const weather = intel?.weather;
   const aqi = intel?.air_quality;
   const quakes = intel?.earthquakes;
@@ -167,12 +281,12 @@ export default function CommandCenterPage() {
   const activeList = categories[selectedCat] || [];
 
   const fireSimulation =
-    fireSimActive && location.lat !== null && location.lon !== null
+    fireSimActive && (selectedTarget || (location.lat !== null && location.lon !== null))
       ? {
-          lat: location.lat,
-          lon: location.lon,
-          label: `Fire Drill @ ${location.city || "Active Area"}`,
-          radiusMeters: 350,
+          lat: selectedTarget?.latitude ?? location.lat!,
+          lon: selectedTarget?.longitude ?? location.lon!,
+          label: selectedTarget ? `Fire Sim @ ${selectedTarget.name}` : `Fire Drill @ ${location.city || "Active Area"}`,
+          radiusMeters: 320,
         }
       : null;
 
@@ -227,6 +341,18 @@ export default function CommandCenterPage() {
               </button>
             )}
 
+            <button
+              type="button"
+              onClick={handleToggleDemoMode}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-medium border ${
+                demoMode
+                  ? "bg-amber-500/20 border-amber-500/50 text-amber-200"
+                  : "bg-slate-900 hover:bg-slate-800 border-slate-700 text-slate-300"
+              }`}
+            >
+              <span>{demoMode ? "DEMO DATA — SYNTHETIC (ON)" : "Demo Mode"}</span>
+            </button>
+
             <Link
               href="/citizen"
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-red-600/90 hover:bg-red-500 text-xs font-semibold text-white"
@@ -248,6 +374,13 @@ export default function CommandCenterPage() {
           </div>
         </div>
         {error && <div className="text-xs text-rose-300 bg-rose-500/10 px-2.5 py-1 rounded">{error}</div>}
+        {demoMode && (
+          <div className="text-[11px] text-amber-200 bg-amber-500/15 border border-amber-500/35 px-3 py-1 rounded flex flex-wrap justify-between items-center gap-2">
+            <span>
+              <strong>DEMO DATA — SYNTHETIC:</strong> Displaying isolated Faker demo sandbox ({demoData?.citizen_count ?? 1000} synthetic citizens, {demoData?.entity_counts?.EMERGENCY_REPORT ?? 50} demo emergencies). Synthetic records cannot dispatch real units.
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Main Map Area */}
@@ -260,8 +393,23 @@ export default function CommandCenterPage() {
             incidents={incidents}
             earthquakes={quakes?.events || []}
             buildingsGeoJson={buildingsGeoJson}
+            roadsGeoJson={roadsGeoJson}
             routeGeoJson={routeInfo?.geometry || null}
             activeLayers={activeLayers}
+            selectedEntity={selectedTarget}
+            ambulanceAnimation={
+              ambulancePhase !== "IDLE" && selectedTarget
+                ? {
+                    active: true,
+                    status: ambulancePhase,
+                    coordinates: ambulanceCoords,
+                    progress: ambulanceProgress,
+                    hospitalName: selectedTarget.name,
+                  }
+                : null
+            }
+            hazardMode={hazardMode}
+            orbitBuilding={orbitBuilding}
             fireSimulation={fireSimulation}
             heightClass="h-full w-full"
           />
@@ -273,9 +421,25 @@ export default function CommandCenterPage() {
             incidents={incidents}
             earthquakes={quakes?.events || []}
             roadsGeoJson={roadsGeoJson}
+            trafficFlowGeoJson={traffic?.flow_geojson || null}
+            trafficIncidents={traffic?.incidents || []}
+            enableTrafficTiles={traffic?.tile_layer_enabled}
             routeGeoJson={routeInfo?.geometry || null}
             activeLayers={activeLayers}
             initial3D={false}
+            onSelectPoi={(poi) => handleInspectTarget(poi)}
+            onSelectIncident={(inc) => {
+              if (inc.latitude !== null && inc.longitude !== null) {
+                handleInspectTarget({
+                  id: inc.id,
+                  name: `${inc.tracking_id} — ${inc.title}`,
+                  category: inc.category,
+                  latitude: inc.latitude,
+                  longitude: inc.longitude,
+                  source: "CityVerse Incident DB",
+                });
+              }
+            }}
             heightClass="h-full w-full"
           />
         )}
@@ -377,7 +541,15 @@ export default function CommandCenterPage() {
                   </div>
                 ) : (
                   activeList.map((poi) => (
-                    <div key={poi.id} className="p-2 rounded-lg bg-slate-900/85 border border-slate-800 text-[11px] space-y-0.5">
+                    <div
+                      key={poi.id}
+                      onClick={() => handleInspectTarget(poi)}
+                      className={`p-2 rounded-lg border text-[11px] space-y-0.5 cursor-pointer transition-colors ${
+                        selectedTarget?.id === poi.id
+                          ? "bg-emerald-500/15 border-emerald-500/45"
+                          : "bg-slate-900/85 border-slate-800 hover:border-cyan-500/40"
+                      }`}
+                    >
                       <div className="flex justify-between gap-1">
                         <span className="font-medium text-white truncate">{poi.name}</span>
                         <span className="font-mono text-cyan-300 shrink-0">
@@ -385,8 +557,15 @@ export default function CommandCenterPage() {
                         </span>
                       </div>
                       <div className="flex justify-between items-center text-[10px] text-slate-400">
-                        <span>{poi.opening_hours || "OpenStreetMap"}</span>
-                        <button type="button" onClick={() => handleRouteToPOI(poi)} className="text-cyan-400 hover:text-cyan-300 font-medium">
+                        <span className="text-emerald-300">Inspect 3D</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleRouteToPOI(poi);
+                          }}
+                          className="text-cyan-400 hover:text-cyan-300 font-medium"
+                        >
                           Route →
                         </button>
                       </div>
@@ -405,10 +584,46 @@ export default function CommandCenterPage() {
         {/* Right Panel */}
         <div
           className={`hidden lg:flex flex-col absolute top-14 right-12 bottom-12 z-10 transition-all duration-200 ${
-            showRightPanel ? "w-64 xl:w-[300px]" : "w-9"
+            showRightPanel ? "w-72 xl:w-[320px]" : "w-9"
           }`}
         >
           {showRightPanel ? (
+            selectedTarget ? (
+              <BuildingIntelligencePanel
+                target={selectedTarget}
+                geometryQuality={
+                  process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY
+                    ? "Google Photorealistic 3D Tiles"
+                    : selectedTarget.height_m
+                      ? "OSM 3D Height Extrusion (Non-Photorealistic)"
+                      : "OSM 2D Footprint + Standard Extrusion"
+                }
+                ambulancePhase={ambulancePhase}
+                ambulanceRouteMeta={ambulanceRouteMeta}
+                fireSimActive={fireSimActive}
+                orbitActive={orbitBuilding}
+                onClose={() => {
+                  setSelectedTarget(null);
+                  setOrbitBuilding(false);
+                  setHazardMode(null);
+                  setAmbulancePhase("IDLE");
+                }}
+                onFocus3D={() => setEngineMode("CESIUM")}
+                onToggleOrbit={() => {
+                  setEngineMode("CESIUM");
+                  setOrbitBuilding((v) => !v);
+                }}
+                onSimulateAmbulanceToHospital={handleSimulateAmbulance}
+                onToggleFireSim={() => {
+                  setEngineMode("CESIUM");
+                  setFireSimActive((v) => !v);
+                }}
+                onTriggerHazardMode={(mode) => {
+                  setEngineMode("CESIUM");
+                  setHazardMode((prev) => (prev === mode ? null : mode));
+                }}
+              />
+            ) : (
             <div className="surface-panel rounded-xl p-3 flex flex-col gap-2.5 h-full overflow-y-auto shadow-xl">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-semibold text-white">Live Environmental &amp; Hazard Feed</span>
@@ -457,10 +672,19 @@ export default function CommandCenterPage() {
                     </span>
                     <StatusBadge status={traffic?.status || "UNAVAILABLE"} timestamp={traffic?.fetched_at} />
                   </div>
-                  <div className="text-[11px] text-slate-300">
-                    {traffic?.status === "LIVE"
-                      ? `${traffic.current_speed_kmh} km/h (${traffic.congestion_level})`
-                      : "Live speed requires TOMTOM_API_KEY. OSRM routing is LIVE."}
+                  <div className="text-[11px] text-slate-300 space-y-0.5">
+                    {traffic?.status === "LIVE" ? (
+                      <>
+                        <div>
+                          <strong className="text-white">{traffic.current_speed_kmh} km/h</strong> (Free-flow {traffic.free_flow_speed_kmh} km/h) • {traffic.congestion_level}
+                        </div>
+                        <div className="text-[10px] text-cyan-300">
+                          {traffic.sample_segments?.length || 0} arterial corridors · {traffic.incidents?.length || 0} live incidents
+                        </div>
+                      </>
+                    ) : (
+                      "Live speed requires TOMTOM_API_KEY. OSRM routing is LIVE."
+                    )}
                   </div>
                 </div>
               )}
@@ -507,6 +731,7 @@ export default function CommandCenterPage() {
                 </div>
               )}
             </div>
+            )
           ) : (
             <button type="button" onClick={() => setShowRightPanel(true)} className="surface-panel rounded-lg p-2 text-cyan-300 hover:text-white">
               <ChevronLeft className="w-4 h-4" />

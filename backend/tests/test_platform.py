@@ -177,3 +177,101 @@ async def test_sos_lifecycle_and_duplicate_prevention(client: httpx.AsyncClient)
     resources_after = (await client.get("/api/v1/resources", headers=op_headers)).json()["resources"]
     med_after = next(r for r in resources_after if r["id"] == med_unit["id"])
     assert med_after["status"] == "AVAILABLE"
+
+
+@pytest.mark.asyncio
+async def test_api_registry_and_no_secret_leakage(client: httpx.AsyncClient):
+    login_op = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "operator@cityverse.local", "password": "Operator@CityVerse2026!"},
+    )
+    assert login_op.status_code == 200
+    headers = {"Authorization": f"Bearer {login_op.json()['access_token']}"}
+
+    reg_resp = await client.get("/api/v1/admin/data-sources", headers=headers)
+    assert reg_resp.status_code == 200
+    providers = reg_resp.json()["providers"]
+    assert len(providers) >= 10
+    raw_text = reg_resp.text
+    from app.config import settings
+    if settings.TOMTOM_API_KEY:
+        assert settings.TOMTOM_API_KEY not in raw_text
+        tt = next(p for p in providers if p["id"] == "tomtom-traffic")
+        assert tt["key_configured"] is True
+    if settings.OPENWEATHER_API_KEY:
+        assert settings.OPENWEATHER_API_KEY not in raw_text
+
+
+@pytest.mark.asyncio
+async def test_faker_1000_citizens_idempotent_and_isolated(client: httpx.AsyncClient):
+    from app.seed_demo import get_demo_summary, seed_demo_data
+    from app.db.database import SessionLocal
+    from app.db.models import User, SyntheticCitizen
+    from sqlalchemy import func, select
+
+    with SessionLocal() as db:
+        prod_users_before = db.execute(select(func.count(User.id))).scalar()
+
+    first_run = seed_demo_data(citizen_count=1000, export_files=False)
+    second_run = seed_demo_data(citizen_count=1000, export_files=False)
+    assert first_run["citizens"] == 1000
+    assert second_run["citizens"] == 1000
+    assert second_run["emergency_reports"] == 50
+    assert second_run["traffic_incidents"] == 30
+    assert second_run["hospitals"] == 20
+    assert second_run["police_stations"] == 15
+    assert second_run["fire_stations"] == 10
+    assert second_run["ambulances"] == 25
+
+    with SessionLocal() as db:
+        prod_users_after = db.execute(select(func.count(User.id))).scalar()
+        total_synth = db.execute(select(func.count(SyntheticCitizen.citizen_id))).scalar()
+        unique_ids = db.execute(select(func.count(func.distinct(SyntheticCitizen.citizen_id)))).scalar()
+        sample = db.execute(select(SyntheticCitizen).limit(5)).scalars().all()
+        assert prod_users_before == prod_users_after
+        assert total_synth == 1000
+        assert unique_ids == 1000
+        assert all(c.is_synthetic and c.email.endswith(".invalid") for c in sample)
+
+    login_c = await client.post(
+        "/api/v1/auth/login",
+        json={"email": "citizen@cityverse.local", "password": "Citizen@CityVerse2026!"},
+    )
+    c_headers = {"Authorization": f"Bearer {login_c.json()['access_token']}"}
+    demo_resp = await client.get("/api/v1/demo/overview", headers=c_headers)
+    assert demo_resp.status_code == 200
+    body = demo_resp.json()
+    assert body["label"] == "DEMO DATA — SYNTHETIC"
+    assert body["citizen_count"] == 1000
+
+
+@pytest.mark.asyncio
+async def test_synthetic_incident_cannot_dispatch_real_units():
+    from app.db.database import SessionLocal
+    from app.db.models import EmergencyResource, Incident, User
+    from app.services.emergency_service import emergency_service
+    from sqlalchemy import select
+
+    with SessionLocal() as db:
+        op = db.execute(select(User).where(User.email == "operator@cityverse.local")).scalar_one()
+        unit = db.execute(select(EmergencyResource)).scalars().first()
+        sim_inc = Incident(
+            tracking_id="SYN-TEST-001",
+            title="[DEMO] Simulated Fire Drill",
+            category="Fire",
+            severity="HIGH",
+            status="REPORTED",
+            description="Synthetic dispatch guard test",
+            is_simulated=True,
+        )
+        db.add(sim_inc)
+        db.commit()
+
+        with pytest.raises(ValueError, match="Synthetic or simulated incidents"):
+            await emergency_service.transition_incident(
+                db=db,
+                incident_id=sim_inc.id,
+                actor=op,
+                new_status="DISPATCHED",
+                resource_id=unit.id,
+            )

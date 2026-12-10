@@ -220,6 +220,9 @@ class EmergencyService:
         if not inc:
             return None
 
+        if resource_id and (inc.is_simulated or (inc.tracking_id or "").startswith("SYN-")):
+            raise ValueError("Synthetic or simulated incidents cannot dispatch live emergency resources.")
+
         old_status = inc.status
         inc.status = new_status
         if assigned_department:

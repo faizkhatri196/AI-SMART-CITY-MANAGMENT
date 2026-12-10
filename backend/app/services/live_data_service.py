@@ -359,33 +359,156 @@ class LiveDataService:
             return {
                 "source": "TomTom Traffic Flow API",
                 "status": "UNAVAILABLE",
+                "tile_layer_enabled": False,
                 "fetched_at": _now_iso(),
                 "reason": "TOMTOM_API_KEY not configured. Live traffic speed telemetry requires a TomTom or HERE API key; OSRM road network routing remains LIVE.",
             }
-        cache_key = f"tomtom:flow:{lat:.3f}:{lon:.3f}"
+        cache_key = f"tomtom:flow_v2:{lat:.3f}:{lon:.3f}"
         cached = await get_cached_provider_data(cache_key, allow_stale=False)
         if cached:
             return {**cached["data"], "status": cached["status"], "fetched_at": cached["fetched_at"]}
 
-        url = f"https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/10/json?point={lat},{lon}&key={settings.TOMTOM_API_KEY}"
-        try:
-            async with httpx.AsyncClient(timeout=8.0) as client:
+        sample_offsets = [
+            ("Center Corridor", 0.0, 0.0),
+            ("North Arterial", 0.008, 0.0),
+            ("South Arterial", -0.008, 0.0),
+            ("East Arterial", 0.0, 0.008),
+            ("West Arterial", 0.0, -0.008),
+        ]
+
+        async def _fetch_segment(client: httpx.AsyncClient, label: str, s_lat: float, s_lon: float):
+            url = f"https://api.tomtom.com/traffic/services/4/flowSegmentData/absolute/10/json?point={s_lat},{s_lon}&key={settings.TOMTOM_API_KEY}"
+            try:
                 resp = await client.get(url)
                 if resp.status_code == 200:
-                    flow = resp.json().get("flowSegmentData", {})
+                    return label, resp.json().get("flowSegmentData", {})
+            except Exception as ex:
+                logger.warning(f"TomTom segment {label} failed: {ex}")
+            return label, None
+
+        async def _fetch_incidents(client: httpx.AsyncClient):
+            bbox = f"{lon - 0.045},{lat - 0.045},{lon + 0.045},{lat + 0.045}"
+            inc_url = (
+                "https://api.tomtom.com/traffic/services/5/incidentDetails"
+                f"?bbox={bbox}"
+                "&fields={incidents{type,geometry{type,coordinates},properties{id,iconCategory,magnitudeOfDelay,events{description,code},startTime,endTime,from,to,length,delay,roadNumbers}}}"
+                f"&language=en-GB&key={settings.TOMTOM_API_KEY}"
+            )
+            try:
+                resp = await client.get(inc_url)
+                if resp.status_code == 200:
+                    raw_incs = resp.json().get("incidents", [])
+                    parsed = []
+                    for inc in raw_incs[:25]:
+                        props = inc.get("properties", {})
+                        geom = inc.get("geometry", {})
+                        coords = geom.get("coordinates")
+                        p_lat, p_lon = None, None
+                        if geom.get("type") == "Point" and isinstance(coords, list) and len(coords) >= 2:
+                            p_lon, p_lat = coords[0], coords[1]
+                        elif geom.get("type") == "LineString" and isinstance(coords, list) and coords:
+                            p_lon, p_lat = coords[0][0], coords[0][1]
+                        ev_list = props.get("events") or []
+                        desc = ", ".join(e.get("description", "") for e in ev_list if e.get("description")) or "Traffic Incident"
+                        parsed.append({
+                            "id": props.get("id"),
+                            "description": desc,
+                            "from_road": props.get("from"),
+                            "to_road": props.get("to"),
+                            "road_numbers": props.get("roadNumbers") or [],
+                            "delay_sec": props.get("delay") or 0,
+                            "length_m": props.get("length") or 0,
+                            "magnitude_of_delay": props.get("magnitudeOfDelay"),
+                            "latitude": p_lat,
+                            "longitude": p_lon,
+                            "geometry": geom,
+                        })
+                    return parsed
+            except Exception as ex:
+                logger.warning(f"TomTom incidents failed: {ex}")
+            return []
+
+        try:
+            async with httpx.AsyncClient(timeout=10.0) as client:
+                seg_tasks = [_fetch_segment(client, lbl, lat + dlat, lon + dlon) for lbl, dlat, dlon in sample_offsets]
+                seg_results = await asyncio.gather(*seg_tasks)
+                incidents_list = await _fetch_incidents(client)
+
+                features = []
+                segments_summary = []
+                cur_speeds = []
+                free_speeds = []
+                confidences = []
+                any_closure = False
+                total_delay = 0
+
+                for label, flow in seg_results:
+                    if not flow:
+                        continue
                     cur_spd = flow.get("currentSpeed")
                     free_spd = flow.get("freeFlowSpeed")
+                    cur_tt = flow.get("currentTravelTime") or 0
+                    free_tt = flow.get("freeFlowTravelTime") or 0
+                    delay_s = max(0, int(cur_tt) - int(free_tt))
+                    total_delay += delay_s
                     ratio = (cur_spd / free_spd) if (cur_spd and free_spd) else 1.0
-                    congestion = "Low" if ratio >= 0.8 else ("Moderate" if ratio >= 0.5 else "High")
-                    payload = {
-                        "source": "TomTom Traffic Flow API",
+                    if cur_spd is not None:
+                        cur_speeds.append(cur_spd)
+                    if free_spd is not None:
+                        free_speeds.append(free_spd)
+                    if flow.get("confidence") is not None:
+                        confidences.append(flow.get("confidence"))
+                    if flow.get("roadClosure"):
+                        any_closure = True
+
+                    color = "#ef4444" if (flow.get("roadClosure") or ratio < 0.5) else ("#f59e0b" if ratio < 0.8 else "#22c55e")
+                    status_lbl = "Closed" if flow.get("roadClosure") else ("Congested" if ratio < 0.5 else ("Moderate" if ratio < 0.8 else "Free Flow"))
+                    segments_summary.append({
+                        "corridor": label,
                         "current_speed_kmh": cur_spd,
                         "free_flow_speed_kmh": free_spd,
+                        "speed_ratio": round(ratio, 2),
+                        "delay_sec": delay_s,
+                        "status": status_lbl,
+                        "color": color,
+                    })
+
+                    raw_coords = (flow.get("coordinates") or {}).get("coordinate") or []
+                    line_coords = [[c["longitude"], c["latitude"]] for c in raw_coords if "longitude" in c and "latitude" in c]
+                    if len(line_coords) >= 2:
+                        features.append({
+                            "type": "Feature",
+                            "properties": {
+                                "corridor": label,
+                                "current_speed_kmh": cur_spd,
+                                "free_flow_speed_kmh": free_spd,
+                                "speed_ratio": round(ratio, 2),
+                                "color": color,
+                                "status": status_lbl,
+                            },
+                            "geometry": {"type": "LineString", "coordinates": line_coords},
+                        })
+
+                if segments_summary:
+                    avg_cur = round(sum(cur_speeds) / len(cur_speeds), 1) if cur_speeds else None
+                    avg_free = round(sum(free_speeds) / len(free_speeds), 1) if free_speeds else None
+                    avg_ratio = (avg_cur / avg_free) if (avg_cur and avg_free) else 1.0
+                    congestion = "Low" if avg_ratio >= 0.8 else ("Moderate" if avg_ratio >= 0.5 else "High")
+                    payload = {
+                        "source": "TomTom Traffic Flow v4 & Incidents v5",
+                        "tile_layer_enabled": True,
+                        "current_speed_kmh": avg_cur,
+                        "free_flow_speed_kmh": avg_free,
                         "congestion_level": congestion,
-                        "confidence": flow.get("confidence"),
-                        "road_closure": flow.get("roadClosure", False),
+                        "congestion_index": max(0, min(100, round((1.0 - avg_ratio) * 100))),
+                        "confidence": round(sum(confidences) / len(confidences), 2) if confidences else None,
+                        "road_closure": any_closure,
+                        "delay_sec": total_delay,
+                        "sample_segments": segments_summary,
+                        "flow_geojson": {"type": "FeatureCollection", "features": features},
+                        "incidents": incidents_list,
                     }
-                    await set_cached_provider_data(cache_key, "tomtom-traffic", payload, ttl_seconds=120, status="LIVE")
+                    await set_cached_provider_data(cache_key, "tomtom-traffic", payload, ttl_seconds=90, status="LIVE")
                     return {**payload, "status": "LIVE", "fetched_at": _now_iso()}
         except Exception as e:
             logger.warning(f"TomTom Traffic failed: {e}")
@@ -393,6 +516,7 @@ class LiveDataService:
         return {
             "source": "TomTom Traffic Flow API",
             "status": "UNAVAILABLE",
+            "tile_layer_enabled": False,
             "fetched_at": _now_iso(),
             "error": "TomTom Traffic API request failed",
         }

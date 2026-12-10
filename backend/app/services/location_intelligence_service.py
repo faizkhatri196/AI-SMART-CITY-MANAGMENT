@@ -22,6 +22,7 @@ _last_osrm_call = 0.0
 
 OVERPASS_ENDPOINTS = [
     "https://overpass-api.de/api/interpreter",
+    "https://overpass.private.coffee/api/interpreter",
     "https://overpass.kumi.systems/api/interpreter",
 ]
 
@@ -264,24 +265,37 @@ class LocationIntelligenceService:
         if not norm_cats:
             return {"status": "LIVE", "fetched_at": datetime.now(timezone.utc).isoformat(), "categories": {}}
 
-        cache_key = f"overpass_v2:{lat:.3f}:{lon:.3f}:{radius_m}:{','.join(sorted(norm_cats))}"
+        cache_key = f"overpass_v3:{lat:.3f}:{lon:.3f}:{radius_m}:{','.join(sorted(norm_cats))}"
         cached = await get_cached_provider_data(cache_key, allow_stale=False)
-        if cached:
+        if cached and any((cached.get("data") or {}).values()):
             return {"status": cached["status"], "fetched_at": cached["fetched_at"], "source": "OpenStreetMap Overpass API", "categories": cached["data"]}
 
-        clauses = "\n".join(
-            CATEGORY_OSM_FILTERS[c].format(r=radius_m, lat=lat, lon=lon) for c in norm_cats
-        )
-        overpass_ql = f"[out:json][timeout:14];(\n{clauses}\n);out center tags 300;"
+        if len(norm_cats) >= 5:
+            overpass_ql = (
+                f"[out:json][timeout:18];(\n"
+                f'nwr["amenity"~"^(hospital|clinic|police|fire_station|shelter|pharmacy|charging_station|bus_station|parking)$"](around:{radius_m},{lat},{lon});\n'
+                f'node["emergency"~"^(yes|fire_hydrant)$"](around:{radius_m},{lat},{lon});\n'
+                f'nwr["railway"="station"](around:{radius_m},{lat},{lon});\n'
+                f");out center tags 800;"
+            )
+        else:
+            clauses = "\n".join(
+                CATEGORY_OSM_FILTERS[c].format(r=radius_m, lat=lat, lon=lon) for c in norm_cats
+            )
+            overpass_ql = f"[out:json][timeout:18];(\n{clauses}\n);out center tags 600;"
 
         elements: Optional[List[Dict[str, Any]]] = None
         for endpoint in OVERPASS_ENDPOINTS:
             try:
-                async with httpx.AsyncClient(timeout=14.0) as client:
+                async with httpx.AsyncClient(timeout=18.0) as client:
                     resp = await client.post(endpoint, data={"data": overpass_ql})
                     if resp.status_code == 200:
-                        elements = resp.json().get("elements", [])
-                        break
+                        data = resp.json()
+                        cand = data.get("elements", [])
+                        if cand or "remark" not in data:
+                            elements = cand
+                            break
+                        logger.warning(f"Overpass {endpoint} returned remark: {data.get('remark')}")
                     logger.warning(f"Overpass {endpoint} HTTP {resp.status_code}")
             except Exception as e:
                 logger.warning(f"Overpass {endpoint} error: {e}")
@@ -361,7 +375,58 @@ class LocationIntelligenceService:
             grouped[c].sort(key=lambda x: x["distance_km"])
             grouped[c] = grouped[c][:15]
 
-        await set_cached_provider_data(cache_key, "overpass", grouped, ttl_seconds=900, status="LIVE")
+        # Reliable OpenStreetMap Nominatim bounded fallback if Overpass returns empty elements
+        if not any(grouped.values()):
+            delta = max(0.03, min(0.15, radius_km / 111.0))
+            viewbox = f"{lon - delta},{lat + delta},{lon + delta},{lat - delta}"
+            nom_queries = [
+                ("HOSPITALS", "hospital"),
+                ("POLICE", "police"),
+                ("FIRE_STATIONS", "fire station"),
+                ("PHARMACIES", "pharmacy"),
+            ]
+            try:
+                async with httpx.AsyncClient(timeout=10.0) as nom_client:
+                    for cat_key, q_term in nom_queries:
+                        if cat_key not in grouped:
+                            continue
+                        n_url = (
+                            f"https://nominatim.openstreetmap.org/search?format=json"
+                            f"&q={q_term}&viewbox={viewbox}&bounded=1&limit=12"
+                        )
+                        n_resp = await nom_client.get(
+                            n_url,
+                            headers={"User-Agent": "CityVerseOS-Geospatial/2.0 (emergency-intel)"},
+                        )
+                        if n_resp.status_code == 200:
+                            for idx_n, item in enumerate(n_resp.json()):
+                                i_lat = float(item["lat"])
+                                i_lon = float(item["lon"])
+                                dist_km, bearing_deg, cardinal = distance_and_bearing(lat, lon, i_lat, i_lon)
+                                if dist_km <= radius_km * 1.35:
+                                    disp = item.get("display_name", "")
+                                    grouped[cat_key].append({
+                                        "id": f"nom-{item.get('osm_id', idx_n)}",
+                                        "name": disp.split(",")[0] or q_term.title(),
+                                        "category": cat_key,
+                                        "type": q_term.title(),
+                                        "latitude": i_lat,
+                                        "longitude": i_lon,
+                                        "distance_km": dist_km,
+                                        "bearing_deg": bearing_deg,
+                                        "direction": cardinal,
+                                        "opening_hours": None,
+                                        "phone": None,
+                                        "address": disp,
+                                        "operator": None,
+                                        "source": "OpenStreetMap Nominatim",
+                                    })
+                            grouped[cat_key].sort(key=lambda x: x["distance_km"])
+            except Exception as ex:
+                logger.warning(f"Nominatim POI fallback error: {ex}")
+
+        if any(grouped.values()):
+            await set_cached_provider_data(cache_key, "overpass", grouped, ttl_seconds=900, status="LIVE")
         return {
             "status": "LIVE",
             "fetched_at": datetime.now(timezone.utc).isoformat(),

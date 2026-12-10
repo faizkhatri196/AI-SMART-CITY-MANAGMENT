@@ -168,3 +168,42 @@ class CityAlert(Base):
 
 
 Index("idx_incidents_status_created", Incident.status, Incident.created_at)
+
+
+class SyntheticCitizen(Base):
+    __tablename__ = "synthetic_citizens"
+
+    citizen_id = Column(String(40), primary_key=True)
+    first_name = Column(String(80), nullable=False)
+    last_name = Column(String(80), nullable=False)
+    full_name = Column(String(160), nullable=False)
+    age = Column(Integer, nullable=False)
+    city = Column(String(80), nullable=False)
+    area = Column(String(120), nullable=False)
+    synthetic_address = Column(String(300), nullable=False)
+    email = Column(String(200), unique=True, nullable=False, index=True)
+    masked_phone = Column(String(40), nullable=False)
+    registration_date = Column(String(40), nullable=False)
+    account_status = Column(String(32), nullable=False, default="ACTIVE")
+    preferred_language = Column(String(32), nullable=False)
+    demo_user = Column(Boolean, default=True, nullable=False)
+    is_synthetic = Column(Boolean, default=True, nullable=False, index=True)
+    seed_namespace = Column(String(40), nullable=False, default="demo_v1", index=True)
+
+
+class SyntheticEntity(Base):
+    __tablename__ = "synthetic_entities"
+
+    id = Column(String(48), primary_key=True)
+    entity_type = Column(String(40), nullable=False, index=True)  # EMERGENCY_REPORT, TRAFFIC_INCIDENT, HOSPITAL, POLICE_STATION, FIRE_STATION, AMBULANCE
+    title = Column(String(200), nullable=False)
+    category = Column(String(60), nullable=False)
+    severity = Column(String(24), nullable=False, default="MODERATE")
+    status = Column(String(32), nullable=False, default="DEMO_READY")
+    latitude = Column(Float, nullable=False)
+    longitude = Column(Float, nullable=False)
+    area = Column(String(120), nullable=False)
+    details_json = Column(Text, nullable=True)
+    is_synthetic = Column(Boolean, default=True, nullable=False, index=True)
+    seed_namespace = Column(String(40), nullable=False, default="demo_v1", index=True)
+    created_at = Column(DateTime(timezone=True), default=utc_now, nullable=False)
