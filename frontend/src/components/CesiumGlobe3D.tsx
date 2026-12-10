@@ -110,6 +110,51 @@ const SPREAD_STEPS = [
   { label: "T+30m", scale: 1.4 },
 ];
 
+function sanitizePolygonDegrees(ring: any[]): number[] | null {
+  if (!Array.isArray(ring) || ring.length < 3) return null;
+  const pts: [number, number][] = [];
+  for (const pt of ring) {
+    if (!Array.isArray(pt) || pt.length < 2) continue;
+    const lo = Number(pt[0]);
+    const la = Number(pt[1]);
+    if (!Number.isFinite(lo) || !Number.isFinite(la) || Math.abs(la) > 90 || Math.abs(lo) > 180) continue;
+    const prev = pts[pts.length - 1];
+    if (!prev || Math.abs(prev[0] - lo) > 1e-7 || Math.abs(prev[1] - la) > 1e-7) {
+      pts.push([lo, la]);
+    }
+  }
+  if (pts.length > 2) {
+    const first = pts[0];
+    const last = pts[pts.length - 1];
+    if (Math.abs(first[0] - last[0]) < 1e-7 && Math.abs(first[1] - last[1]) < 1e-7) {
+      pts.pop();
+    }
+  }
+  if (pts.length < 3) return null;
+  const flat: number[] = [];
+  pts.forEach(([lo, la]) => flat.push(lo, la));
+  return flat;
+}
+
+function sanitizeLineDegreesHeights(coords: any[], heightM = 4): number[] | null {
+  if (!Array.isArray(coords) || coords.length < 2) return null;
+  const flat: number[] = [];
+  let prevLo: number | null = null;
+  let prevLa: number | null = null;
+  for (const pt of coords) {
+    if (!Array.isArray(pt) || pt.length < 2) continue;
+    const lo = Number(pt[0]);
+    const la = Number(pt[1]);
+    if (!Number.isFinite(lo) || !Number.isFinite(la) || Math.abs(la) > 90 || Math.abs(lo) > 180) continue;
+    if (prevLo === null || Math.abs(prevLo - lo) > 1e-7 || Math.abs(prevLa! - la) > 1e-7) {
+      flat.push(lo, la, heightM);
+      prevLo = lo;
+      prevLa = la;
+    }
+  }
+  return flat.length >= 6 ? flat : null;
+}
+
 export function CesiumGlobe3D({
   lat,
   lon,
@@ -173,8 +218,13 @@ export function CesiumGlobe3D({
           infoBox: true,
           selectionIndicator: true,
           requestRenderMode: false,
+          showRenderLoopErrors: false,
         });
         viewer.imageryLayers.addImageryProvider(imageryProvider);
+
+        viewer.scene.renderError.addEventListener((_scene: any, err: any) => {
+          console.warn("Cesium render recovered:", err?.message || err);
+        });
 
         viewer.scene.globe.enableLighting = false;
         viewer.scene.backgroundColor = Cesium.Color.fromCssColorString("#080c14");
@@ -335,35 +385,37 @@ export function CesiumGlobe3D({
     // Extrude real OSM Building Footprints when available
     if (buildingsGeoJson && Array.isArray(buildingsGeoJson.features)) {
       buildingsGeoJson.features.slice(0, 120).forEach((feat: any, idx: number) => {
-        const ring = feat?.geometry?.coordinates?.[0];
-        if (!Array.isArray(ring) || ring.length < 3) return;
-        const flat: number[] = [];
-        ring.forEach(([lo, la]: [number, number]) => flat.push(lo, la));
+        const flat = sanitizePolygonDegrees(feat?.geometry?.coordinates?.[0]);
+        if (!flat) return;
         const props = feat.properties || {};
-        const heightM = Number(props.height_m || 10);
+        const heightM = Math.max(4, Number(props.height_m || 10));
         const isFireTarget = Boolean(fireSimulation && idx === closestIdx);
         const isSelectedTarget = Boolean(!fireSimulation && selectedEntity && idx === closestIdx);
 
-        viewer.entities.add({
-          name: props.name || "Building",
-          description: `<p>Height: ${heightM}m (${props.height_source || "osm"})</p>${props.address ? `<p>${props.address}</p>` : ""}`,
-          polygon: {
-            hierarchy: Cesium.Cartesian3.fromDegreesArray(flat),
-            height: 0,
-            extrudedHeight: heightM,
-            material: isFireTarget
-              ? Cesium.Color.ORANGERED.withAlpha(0.84)
-              : isSelectedTarget
-                ? Cesium.Color.fromCssColorString("#10b981").withAlpha(0.84)
-                : Cesium.Color.fromCssColorString("#1e293b").withAlpha(0.82),
-            outline: true,
-            outlineColor: isFireTarget
-              ? Cesium.Color.ORANGE
-              : isSelectedTarget
-                ? Cesium.Color.fromCssColorString("#34d399")
-                : Cesium.Color.fromCssColorString("#38bdf8").withAlpha(0.35),
-          },
-        });
+        try {
+          viewer.entities.add({
+            name: props.name || "Building",
+            description: `<p>Height: ${heightM}m (${props.height_source || "osm"})</p>${props.address ? `<p>${props.address}</p>` : ""}`,
+            polygon: {
+              hierarchy: Cesium.Cartesian3.fromDegreesArray(flat),
+              height: 0,
+              extrudedHeight: heightM,
+              material: isFireTarget
+                ? Cesium.Color.ORANGERED.withAlpha(0.84)
+                : isSelectedTarget
+                  ? Cesium.Color.fromCssColorString("#10b981").withAlpha(0.84)
+                  : Cesium.Color.fromCssColorString("#1e293b").withAlpha(0.82),
+              outline: true,
+              outlineColor: isFireTarget
+                ? Cesium.Color.ORANGE
+                : isSelectedTarget
+                  ? Cesium.Color.fromCssColorString("#34d399")
+                  : Cesium.Color.fromCssColorString("#38bdf8").withAlpha(0.35),
+            },
+          });
+        } catch {
+          // skip malformed polygon
+        }
       });
     }
 
@@ -416,6 +468,7 @@ export function CesiumGlobe3D({
         ellipse: {
           semiMinorAxis: 85,
           semiMajorAxis: 85,
+          height: 1,
           material: (fireSimulation ? Cesium.Color.ORANGERED : Cesium.Color.fromCssColorString("#10b981")).withAlpha(0.18),
           outline: true,
           outlineColor: fireSimulation ? Cesium.Color.ORANGE : Cesium.Color.fromCssColorString("#34d399"),
@@ -426,16 +479,13 @@ export function CesiumGlobe3D({
     // Roads GeoJSON overlay in 3D
     if (roadsGeoJson && Array.isArray(roadsGeoJson.features) && activeLayers.ROADS !== false) {
       roadsGeoJson.features.slice(0, 140).forEach((feat: any) => {
-        const coords = feat?.geometry?.coordinates;
-        if (!Array.isArray(coords) || coords.length < 2) return;
-        const flat: number[] = [];
-        coords.forEach(([lo, la]: [number, number]) => flat.push(lo, la));
+        const flat = sanitizeLineDegreesHeights(feat?.geometry?.coordinates, 3);
+        if (!flat) return;
         viewer.entities.add({
           polyline: {
-            positions: Cesium.Cartesian3.fromDegreesArray(flat),
+            positions: Cesium.Cartesian3.fromDegreesArrayHeights(flat),
             width: 2.5,
             material: Cesium.Color.fromCssColorString("#06b6d4").withAlpha(0.55),
-            clampToGround: true,
           },
         });
       });
@@ -490,6 +540,7 @@ export function CesiumGlobe3D({
           ellipse: {
             semiMinorAxis: radiusMeters,
             semiMajorAxis: radiusMeters,
+            height: 1,
             material: Cesium.Color.RED.withAlpha(0.22),
             outline: true,
             outlineColor: Cesium.Color.RED,
@@ -526,6 +577,7 @@ export function CesiumGlobe3D({
         ellipse: {
           semiMinorAxis: radiusM,
           semiMajorAxis: radiusM,
+          height: 2,
           material: Cesium.Color.ORANGE.withAlpha(0.26),
           outline: true,
           outlineColor: Cesium.Color.ORANGERED,
@@ -574,18 +626,14 @@ export function CesiumGlobe3D({
     }
 
     if (routeGeoJson && Array.isArray(routeGeoJson.coordinates)) {
-      const flat: number[] = [];
-      routeGeoJson.coordinates.forEach(([lo, la]: [number, number]) => {
-        flat.push(lo, la);
-      });
-      if (flat.length >= 4) {
+      const flat = sanitizeLineDegreesHeights(routeGeoJson.coordinates, 6);
+      if (flat) {
         viewer.entities.add({
           name: "OSRM Emergency Route",
           polyline: {
-            positions: Cesium.Cartesian3.fromDegreesArray(flat),
+            positions: Cesium.Cartesian3.fromDegreesArrayHeights(flat),
             width: 5,
             material: Cesium.Color.fromCssColorString("#22d3ee"),
-            clampToGround: true,
           },
         });
       }
@@ -617,6 +665,7 @@ export function CesiumGlobe3D({
             ellipse: {
               semiMinorAxis: rM,
               semiMajorAxis: rM,
+              height: 2,
               material: Cesium.Color.AMBER.withAlpha(0.14 - i * 0.03),
               outline: true,
               outlineColor: Cesium.Color.ORANGE,
@@ -630,6 +679,7 @@ export function CesiumGlobe3D({
           ellipse: {
             semiMinorAxis: 220,
             semiMajorAxis: 220,
+            height: 2,
             material: Cesium.Color.CRIMSON.withAlpha(0.28),
             outline: true,
             outlineColor: Cesium.Color.RED,
@@ -641,17 +691,17 @@ export function CesiumGlobe3D({
     // Animated Simulated Ambulance along OSRM Route to Hospital
     if (ambulanceAnimation && ambulanceAnimation.active && ambulanceAnimation.coordinates.length >= 2) {
       const coords = ambulanceAnimation.coordinates;
-      const flatAmb: number[] = [];
-      coords.forEach(([lo, la]) => flatAmb.push(lo, la));
-      viewer.entities.add({
-        name: `SIMULATED AMBULANCE ROUTE → ${ambulanceAnimation.hospitalName}`,
-        polyline: {
-          positions: Cesium.Cartesian3.fromDegreesArray(flatAmb),
-          width: 6,
-          material: Cesium.Color.fromCssColorString("#10b981"),
-          clampToGround: true,
-        },
-      });
+      const flatAmb = sanitizeLineDegreesHeights(coords, 6);
+      if (flatAmb) {
+        viewer.entities.add({
+          name: `SIMULATED AMBULANCE ROUTE → ${ambulanceAnimation.hospitalName}`,
+          polyline: {
+            positions: Cesium.Cartesian3.fromDegreesArrayHeights(flatAmb),
+            width: 6,
+            material: Cesium.Color.fromCssColorString("#10b981"),
+          },
+        });
+      }
       const idxFloat = Math.max(0, Math.min(coords.length - 1, ambulanceAnimation.progress * (coords.length - 1)));
       const i0 = Math.floor(idxFloat);
       const i1 = Math.min(coords.length - 1, i0 + 1);
