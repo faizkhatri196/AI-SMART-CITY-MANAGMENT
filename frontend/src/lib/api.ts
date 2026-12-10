@@ -1,5 +1,14 @@
-const API_BASE = process.env.NEXT_PUBLIC_API_BASE || "http://localhost:8000/api/v1";
-const WS_BASE = process.env.NEXT_PUBLIC_WS_BASE || "ws://localhost:8000/ws/city";
+function getApiBase(): string {
+  if (process.env.NEXT_PUBLIC_API_BASE) return process.env.NEXT_PUBLIC_API_BASE;
+  if (typeof window !== "undefined") {
+    const h = window.location.hostname;
+    if (h !== "localhost" && h !== "127.0.0.1") {
+      return "/api/v1";
+    }
+  }
+  return "http://localhost:8000/api/v1";
+}
+const WS_BASE = process.env.NEXT_PUBLIC_WS_BASE || "";
 
 export interface AuthUser {
   id: string;
@@ -38,7 +47,7 @@ async function tryRefreshToken(): Promise<string | null> {
   const refresh = getStoredRefreshToken();
   if (!refresh) return null;
   try {
-    const res = await fetch(`${API_BASE}/auth/refresh`, {
+    const res = await fetch(`${getApiBase()}/auth/refresh`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ refresh_token: refresh }),
@@ -65,12 +74,12 @@ export async function apiFetch<T = any>(path: string, options: RequestInit = {})
     headers.set("Authorization", `Bearer ${token}`);
   }
 
-  let res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+  let res = await fetch(`${getApiBase()}${path}`, { ...options, headers });
   if (res.status === 401 && getStoredRefreshToken()) {
     const newAccess = await tryRefreshToken();
     if (newAccess) {
       headers.set("Authorization", `Bearer ${newAccess}`);
-      res = await fetch(`${API_BASE}${path}`, { ...options, headers });
+      res = await fetch(`${getApiBase()}${path}`, { ...options, headers });
     }
   }
 
@@ -155,7 +164,7 @@ export const fetchCityState = (lat?: number, lon?: number) => {
 export const fetchLiveTraffic = (lat: number, lon: number) =>
   apiFetch(`/traffic/live?lat=${lat}&lon=${lon}`);
 
-export const getTrafficTileTemplateUrl = () => `${API_BASE}/traffic/tile/{z}/{x}/{y}.png`;
+export const getTrafficTileTemplateUrl = () => `${getApiBase()}/traffic/tile/{z}/{x}/{y}.png`;
 
 export const fetchPublicAlerts = (lat?: number, lon?: number) => {
   const qs = lat !== undefined && lon !== undefined ? `?lat=${lat}&lon=${lon}` : "";
@@ -231,9 +240,12 @@ export const triggerDemoSeed = (count = 1000) => apiFetch(`/demo/seed?count=${co
 
 export function createCityWebSocket(onMessage: (event: any) => void): WebSocket | null {
   const token = getStoredAccessToken();
-  if (!token) return null;
+  if (!token || typeof window === "undefined") return null;
+  const h = window.location.hostname;
+  const wsUrl = WS_BASE || (h === "localhost" || h === "127.0.0.1" ? "ws://localhost:8000/ws/city" : "");
+  if (!wsUrl) return null;
   try {
-    const ws = new WebSocket(`${WS_BASE}?token=${encodeURIComponent(token)}`);
+    const ws = new WebSocket(`${wsUrl}?token=${encodeURIComponent(token)}`);
     ws.onmessage = (e) => {
       try {
         onMessage(JSON.parse(e.data));

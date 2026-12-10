@@ -206,6 +206,17 @@ export function DepartmentPortalView({
               incidents={incidents}
               buildingsGeoJson={buildingsGeoJson}
               routeGeoJson={routeGeo}
+              selectedEntity={
+                selectedInc && mapLat !== null && mapLon !== null
+                  ? {
+                      id: selectedInc.id,
+                      name: `${selectedInc.tracking_id} — ${selectedInc.title}`,
+                      category: selectedInc.category || "Fire",
+                      latitude: mapLat,
+                      longitude: mapLon,
+                    }
+                  : null
+              }
               fireSimulation={fireSim}
               heightClass="h-[500px]"
             />

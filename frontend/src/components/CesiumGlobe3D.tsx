@@ -151,14 +151,17 @@ export function CesiumGlobe3D({
           Cesium.Ion.defaultAccessToken = ionToken;
         }
 
+        const osmUnderlay = new Cesium.OpenStreetMapImageryProvider({
+          url: "https://tile.openstreetmap.org/",
+        });
         const imageryProvider = new Cesium.UrlTemplateImageryProvider({
           url: "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}",
-          maximumLevel: 18,
+          maximumLevel: 17,
           credit: "Esri World Imagery",
         });
 
         const viewer = new Cesium.Viewer(containerRef.current, {
-          baseLayer: new Cesium.ImageryLayer(imageryProvider),
+          baseLayer: new Cesium.ImageryLayer(osmUnderlay),
           baseLayerPicker: false,
           geocoder: false,
           homeButton: false,
@@ -171,6 +174,7 @@ export function CesiumGlobe3D({
           selectionIndicator: true,
           requestRenderMode: false,
         });
+        viewer.imageryLayers.addImageryProvider(imageryProvider);
 
         viewer.scene.globe.enableLighting = false;
         viewer.scene.backgroundColor = Cesium.Color.fromCssColorString("#080c14");
@@ -279,15 +283,12 @@ export function CesiumGlobe3D({
     }
 
     const isFocused = Boolean(selectedEntity || fireSimulation);
-    const flyHeight = selectedEntity ? 520 : fireSimulation ? 950 : 3600;
-    const flyPitch = selectedEntity ? -35 : fireSimulation ? -38 : -60;
-    viewer.camera.flyTo({
-      destination: Cesium.Cartesian3.fromDegrees(targetLon, targetLat, flyHeight),
-      orientation: {
-        heading: Cesium.Math.toRadians(isFocused ? 28 : 0),
-        pitch: Cesium.Math.toRadians(flyPitch),
-        roll: 0,
-      },
+    const targetCenter = Cesium.Cartesian3.fromDegrees(targetLon, targetLat, 20);
+    const rangeM = selectedEntity ? 520 : fireSimulation ? 680 : 2800;
+    const pitchRad = Cesium.Math.toRadians(selectedEntity || fireSimulation ? -35 : -55);
+    const headingRad = Cesium.Math.toRadians(isFocused ? 30 : 0);
+    viewer.camera.flyToBoundingSphere(new Cesium.BoundingSphere(targetCenter, 40), {
+      offset: new Cesium.HeadingPitchRange(headingRad, pitchRad, rangeM),
       duration: 1.2,
     });
   }, [lat, lon, selectedEntity?.latitude, selectedEntity?.longitude, fireSimulation?.lat, fireSimulation?.lon, status]);
@@ -366,23 +367,58 @@ export function CesiumGlobe3D({
       });
     }
 
-    // Selected Entity Highlight Beacon
+    // Selected Entity Highlight Beacon (+ clearly labelled Representative Footprint if OSM lacks polygon geometry)
     if (selectedEntity) {
+      if (closestIdx === -1) {
+        const dLat = 0.00018;
+        const dLon = 0.00022;
+        const sLon = selectedEntity.longitude;
+        const sLat = selectedEntity.latitude;
+        viewer.entities.add({
+          name: `${selectedEntity.name} (Representative Footprint)`,
+          description: "<p>OSM building polygon unavailable at this coordinate — showing representative 3D marker volume.</p>",
+          polygon: {
+            hierarchy: Cesium.Cartesian3.fromDegreesArray([
+              sLon - dLon, sLat - dLat,
+              sLon + dLon, sLat - dLat,
+              sLon + dLon, sLat + dLat,
+              sLon - dLon, sLat + dLat,
+            ]),
+            height: 0,
+            extrudedHeight: fireSimulation ? 24 : 20,
+            material: fireSimulation
+              ? Cesium.Color.ORANGERED.withAlpha(0.75)
+              : Cesium.Color.fromCssColorString("#10b981").withAlpha(0.68),
+            outline: true,
+            outlineColor: fireSimulation ? Cesium.Color.ORANGE : Cesium.Color.fromCssColorString("#34d399"),
+          },
+        });
+      }
       viewer.entities.add({
         name: selectedEntity.name,
-        position: Cesium.Cartesian3.fromDegrees(selectedEntity.longitude, selectedEntity.latitude, 42),
+        position: Cesium.Cartesian3.fromDegrees(selectedEntity.longitude, selectedEntity.latitude, 36),
+        label: {
+          text: selectedEntity.name,
+          font: "12px sans-serif",
+          fillColor: Cesium.Color.WHITE,
+          outlineColor: Cesium.Color.BLACK,
+          outlineWidth: 2,
+          style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+          pixelOffset: new Cesium.Cartesian2(0, -24),
+          disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        },
         point: {
-          pixelSize: 14,
-          color: Cesium.Color.fromCssColorString("#10b981"),
+          pixelSize: 15,
+          color: fireSimulation ? Cesium.Color.ORANGERED : Cesium.Color.fromCssColorString("#10b981"),
           outlineColor: Cesium.Color.WHITE,
           outlineWidth: 2,
         },
         ellipse: {
           semiMinorAxis: 85,
           semiMajorAxis: 85,
-          material: Cesium.Color.fromCssColorString("#10b981").withAlpha(0.18),
+          material: (fireSimulation ? Cesium.Color.ORANGERED : Cesium.Color.fromCssColorString("#10b981")).withAlpha(0.18),
           outline: true,
-          outlineColor: Cesium.Color.fromCssColorString("#34d399"),
+          outlineColor: fireSimulation ? Cesium.Color.ORANGE : Cesium.Color.fromCssColorString("#34d399"),
         },
       });
     }
@@ -472,27 +508,37 @@ export function CesiumGlobe3D({
       viewer.entities.add({
         name: `SIMULATION: ${fireSimulation.label}`,
         description: "<p><strong>SIMULATION — NOT A VERIFIED FIRE-PERIMETER MEASUREMENT.</strong></p>",
-        position: Cesium.Cartesian3.fromDegrees(fLon, fLat, 18),
+        position: Cesium.Cartesian3.fromDegrees(fLon, fLat, 24),
+        label: {
+          text: `SIMULATED FIRE: ${fireSimulation.label}`,
+          font: "bold 12px sans-serif",
+          fillColor: Cesium.Color.ORANGE,
+          outlineColor: Cesium.Color.BLACK,
+          outlineWidth: 3,
+          style: Cesium.LabelStyle.FILL_AND_OUTLINE,
+          pixelOffset: new Cesium.Cartesian2(0, -34),
+          disableDepthTestDistance: Number.POSITIVE_INFINITY,
+        },
         ellipsoid: {
-          radii: new Cesium.Cartesian3(18 * spreadScale, 18 * spreadScale, 32),
-          material: Cesium.Color.ORANGERED.withAlpha(0.92),
+          radii: new Cesium.Cartesian3(22 * spreadScale, 22 * spreadScale, 42),
+          material: Cesium.Color.ORANGERED.withAlpha(0.95),
         },
         ellipse: {
           semiMinorAxis: radiusM,
           semiMajorAxis: radiusM,
-          material: Cesium.Color.ORANGE.withAlpha(0.22),
+          material: Cesium.Color.ORANGE.withAlpha(0.26),
           outline: true,
           outlineColor: Cesium.Color.ORANGERED,
         },
       });
 
-      const puffs = [0, 1, 2, 3, 4, 5].map((idx) => {
-        const alt = 45 + idx * 38;
+      const puffs = [0, 1, 2, 3, 4, 5, 6, 7].map((idx) => {
+        const alt = 48 + idx * 32;
         const ent = viewer.entities.add({
-          position: Cesium.Cartesian3.fromDegrees(fLon + idx * 0.0001, fLat + idx * 0.00007, alt),
+          position: Cesium.Cartesian3.fromDegrees(fLon + idx * 0.00009, fLat + idx * 0.00006, alt),
           ellipsoid: {
-            radii: new Cesium.Cartesian3((18 + idx * 7) * spreadScale, (18 + idx * 7) * spreadScale, 16 + idx * 5),
-            material: Cesium.Color.DIMGRAY.withAlpha(Math.max(0.2, 0.62 - idx * 0.07)),
+            radii: new Cesium.Cartesian3((18 + idx * 6) * spreadScale, (18 + idx * 6) * spreadScale, 16 + idx * 4),
+            material: Cesium.Color.DIMGRAY.withAlpha(Math.max(0.24, 0.7 - idx * 0.06)),
           },
         });
         return { ent, alt };
